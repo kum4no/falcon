@@ -119,7 +119,10 @@ jobs:
                   "$URL" -o /tmp/chunk.json 2>/dev/null || echo "000")
               fi
 
-              echo "  HTTP $HTTP_CODE ($(date -d @$START +%Y-%m-%d) → $(date -d @$END +%Y-%m-%d))"
+              BODY_SIZE=$(wc -c < /tmp/chunk.json 2>/dev/null || echo 0)
+              BODY_PREVIEW=$(head -c 120 /tmp/chunk.json 2>/dev/null || echo "(vacío)")
+              echo "  HTTP $HTTP_CODE | bytes: $BODY_SIZE | inicio: $(date -u -d @$START +%Y-%m-%d 2>/dev/null || echo $START)"
+              echo "  body: $BODY_PREVIEW"
 
               if [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; then
                 echo "  ✗ OpenSky requiere autenticación para /flights/aircraft"
@@ -129,13 +132,23 @@ jobs:
                 SKIP_ICAO=true
                 continue
               elif [ "$HTTP_CODE" = "200" ]; then
-                ICAO=$ICAO python3 /tmp/merge_flights.py
+                if [ "$BODY_SIZE" -gt 2 ]; then
+                  ICAO=$ICAO python3 /tmp/merge_flights.py
+                else
+                  echo "  — Respuesta 200 vacía (sin vuelos en este período)"
+                fi
               elif [ "$HTTP_CODE" = "204" ] || [ "$HTTP_CODE" = "404" ]; then
-                echo "  — Sin vuelos en este período"
+                echo "  — Sin vuelos en este período ($HTTP_CODE)"
+              elif [ "$HTTP_CODE" = "400" ]; then
+                echo "  ✗ Bad Request 400 — preview: $BODY_PREVIEW"
+                SKIP_ICAO=true
+                continue
               elif [ "$HTTP_CODE" = "429" ]; then
                 echo "  ⚠ Rate-limit (429) — esperando 30s..."
                 sleep 30
                 continue   # reintentar mismo chunk
+              elif [ "$HTTP_CODE" = "000" ]; then
+                echo "  ✗ Timeout o sin conexión — saltando chunk"
               else
                 echo "  ✗ HTTP $HTTP_CODE inesperado — saltando chunk"
               fi
