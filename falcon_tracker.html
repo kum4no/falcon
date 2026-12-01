@@ -241,7 +241,7 @@ function setLed(cls,txt){ document.getElementById('api-led').className='led '+cl
 // ═══════════════════════════
 const map = L.map('map',{center:[40.4,-3.7],zoom:5});
 L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_matter/{z}/{x}/{y}{r}.png',{
-  attribution:'© OpenStreetMap © CARTO',subdomains:'abcd',maxZoom:19
+  attribution:'© OpenStreetMap © CARTO',subdomains:'abcd',maxZoom:19,crossOrigin:true
 }).addTo(map);
 
 function planeIcon(hdg,airborne){
