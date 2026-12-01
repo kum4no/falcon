@@ -175,15 +175,15 @@
         </div>
 
         <div class="infobox blue">
-          ✈ <strong>Fuente en vivo: adsb.fi</strong><br>
-          API pública gratuita, sin cuenta, sin CORS. Datos ADS-B en tiempo real de receptores globales.
+          ✈ <strong>Fuente en vivo: opendata.adsb.fi</strong><br>
+          API pública gratuita, sin cuenta, con CORS. Datos ADS-B en tiempo real de receptores globales.
         </div>
 
         <div class="infobox yellow">
           ⚠️ <strong>Códigos ICAO24</strong>: Verifica en <a href="https://globe.adsbexchange.com/" target="_blank">ADS-B Exchange</a> buscando por matrícula (45-01…) o indicativo "MRTA".
         </div>
 
-        <div class="sourcebox">En vivo: <strong style="color:var(--text)">adsb.fi</strong> · Histórico: <strong style="color:var(--text)">OpenSky Network</strong> (vía Cloudflare Worker)</div>
+        <div class="sourcebox">En vivo: <strong style="color:var(--text)">opendata.adsb.fi</strong> · Histórico: <strong style="color:var(--text)">OpenSky Network</strong> (vía Cloudflare Worker)</div>
       </div>
     </div>
   </div>
@@ -278,7 +278,8 @@ function openPopup(ac,s){
 async function fetchLive(){
   setLed('busy','Actualizando…');
   const icaos = aircraft.map(a=>a.icao.toLowerCase()).join(',');
-  const url = `https://api.adsb.fi/v1/aircraft?icao=${icaos}`;
+  // opendata.adsb.fi — API pública compatible con ADSBexchange v2, soporta CORS
+  const url = `https://opendata.adsb.fi/api/v2/icao/${icaos}`;
   try{
     const res = await fetch(url, {signal: AbortSignal.timeout(20000)});
     if(!res.ok) throw new Error('HTTP '+res.status);
