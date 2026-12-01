@@ -50,13 +50,12 @@ async function handleRequest(request) {
       + icaoList.map(function(i) { return 'icao24=' + i; }).join('&');
 
     // ── Fuente 1: OpenSky anónimo (sin token) ────────────────────────
-    // El auth server de OpenSky bloquea IPs de Cloudflare,
-    // pero el DATA server responde correctamente desde Cloudflare.
-    // Sin auth: límite ~400 req/día, datos con ~10 s de retardo.
+    // Timeout corto: si OpenSky bloquea la IP de Cloudflare a nivel de red,
+    // la conexión cuelga. Con 5 s fallamos rápido y probamos otras fuentes.
     try {
       var osAnonRes = await fetch(osLiveUrl, {
         headers: { 'User-Agent': 'FalconTracker/1.0 (github.com/kum4no/falcon)' },
-        signal: AbortSignal.timeout(10000)
+        signal: AbortSignal.timeout(5000)
       });
       if (osAnonRes.ok) {
         var osAnonData = await osAnonRes.json();
@@ -122,7 +121,7 @@ async function handleRequest(request) {
       var base = communityBases[bi];
       try {
         var promises = icaoList.map(function(icao) {
-          return fetch(base + icao, { headers: hdrs, signal: AbortSignal.timeout(6000) })
+          return fetch(base + icao, { headers: hdrs, signal: AbortSignal.timeout(3000) })
             .then(function(r) {
               if (!r.ok) return { ok: false, ac: [] };
               return r.json().then(function(d) { return { ok: true, ac: d.ac || [] }; });
