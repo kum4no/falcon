@@ -1,0 +1,58 @@
+name: Fetch Live ADS-B Data
+
+# Ejecuta cada 5 minutos y guarda los datos en la rama "data".
+# El tracker lee de raw.githubusercontent.com/kum4no/falcon/data/live_data.json
+# que tiene CORS Access-Control-Allow-Origin: * y se sirve sin reconstruir Pages.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'   # cada 5 minutos (límite mínimo de GitHub Actions)
+  workflow_dispatch:          # permite lanzar manualmente desde la UI de GitHub
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write         # necesario para hacer push
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Fetch ADS-B data from OpenSky
+        id: fetch
+        run: |
+          # GitHub Actions corre en infraestructura Azure/GitHub (IPs no bloqueadas por OpenSky)
+          curl -sf \
+            --max-time 20 \
+            -H "User-Agent: FalconTracker/1.0 (github.com/kum4no/falcon)" \
+            "https://opensky-network.org/api/states/all?icao24=340187&icao24=340188&icao24=340189&icao24=34018a&icao24=34018b" \
+            -o live_data.json \
+          && echo "status=ok" >> "$GITHUB_OUTPUT" \
+          || (
+            echo '{"time":0,"states":null,"error":"fetch_failed"}' > live_data.json
+            echo "status=error" >> "$GITHUB_OUTPUT"
+          )
+          echo "Fetch status: $(cat "$GITHUB_OUTPUT" | grep status)"
+          echo "Data preview: $(cat live_data.json | head -c 300)"
+
+      - name: Push to data branch (un solo commit, force)
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Crear rama huérfana con solo live_data.json → force-push a "data"
+          # La rama "data" siempre tendrá exactamente 1 commit (el más reciente).
+          cp live_data.json /tmp/live_data.json
+
+          git checkout --orphan data-tmp
+          git rm -rf --cached . > /dev/null 2>&1 || true
+
+          cp /tmp/live_data.json live_data.json
+          git add live_data.json
+
+          git commit -m "adsb: $(date -u +%Y-%m-%dT%H:%M:%SZ) [$(cat "$GITHUB_OUTPUT" | grep status | cut -d= -f2)]"
+          git push origin HEAD:refs/heads/data --force
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

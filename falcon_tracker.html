@@ -344,6 +344,26 @@ async function fetchLive(){
     }
   }
 
+  // ── Intento 3: GitHub raw (branch "data", actualizado por GitHub Action c/5 min) ──
+  // raw.githubusercontent.com tiene Access-Control-Allow-Origin: *
+  // La petición llega a OpenSky con IP de GitHub/Azure, no bloqueada.
+  // Datos con ~5–7 min de retardo (Action interval + posible delay de GitHub).
+  if(liveAc===null){
+    try{
+      const url='https://raw.githubusercontent.com/kum4no/falcon/data/live_data.json?cb='+Date.now();
+      const res = await fetch(url, {cache:'no-store', signal: AbortSignal.timeout(10000)});
+      if(!res.ok) throw new Error('GitHub raw HTTP '+res.status);
+      const data = await res.json();
+      if(data.error==='fetch_failed') throw new Error('GitHub Action no pudo alcanzar OpenSky');
+      liveAc = normalizeOpenSkyStates(data.states);
+      const ageMin = data.time ? Math.round((Date.now()/1000 - data.time)/60) : '?';
+      src = 'OpenSky (GitHub, ~'+ageMin+' min)';
+    }catch(e){
+      lastErr = lastErr||e.message;
+      console.warn('GitHub raw también falló:',e.message);
+    }
+  }
+
   if(liveAc===null){
     if(!workerUrl) lastErr = 'Configura la URL del Worker en ⚙ Config';
     setLed('error','Sin datos');
