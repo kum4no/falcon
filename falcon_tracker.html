@@ -273,37 +273,84 @@ function openPopup(ac,s){
 }
 
 // ═══════════════════════════
-// LIVE API — adsb.fi
-// (soporta CORS desde el navegador, sin auth, gratis)
+// LIVE API
+// Estrategia: (1) Cloudflare Worker si está configurado,
+//             (2) OpenSky directo desde el navegador (CORS ok, IP del usuario)
 // ═══════════════════════════
+
+// Normaliza el formato de OpenSky State Vectors al mismo esquema ADSBexchange v2
+// que usa el resto del código: alt_baro en pies, gs en nudos.
+function normalizeOpenSkyStates(states){
+  return (states||[]).map(s=>({
+    hex:      (s[0]||'').toLowerCase(),
+    flight:   s[1]?s[1].trim():'',
+    lat:      s[6],
+    lon:      s[5],
+    alt_baro: s[8]==='ground'||s[8]===true ? 'ground'
+              : (s[7]!=null ? Math.round(s[7]*3.28084) : null),  // m → ft
+    gs:       s[9]!=null ? Math.round(s[9]*1.94384) : null,       // m/s → kn
+    track:    s[10],
+    squawk:   s[14]||null,
+  }));
+}
+
 async function fetchLive(){
   setLed('busy','Actualizando…');
-  const icaos = aircraft.map(a=>a.icao.toLowerCase()).join(',');
   const workerUrl = load(SK_WU,'').trim().replace(/\/$/,'');
-  // opendata.adsb.fi no envía CORS headers → necesita el Worker como proxy.
-  // Si no hay worker configurado, mostramos error claro.
-  if(!workerUrl){
-    setLed('error','Configura el Worker en ⚙ Config');
-    toast('⚠️ Configura la URL del Cloudflare Worker en la pestaña Config para obtener datos en vivo.');
+  const icaos     = aircraft.map(a=>a.icao.toLowerCase());
+
+  let liveAc  = null;  // array normalizado en formato ADSBexchange v2
+  let src     = '';
+  let lastErr = '';
+
+  // ── Intento 1: Cloudflare Worker (si está configurado) ────────────
+  if(workerUrl){
+    try{
+      const url = `${workerUrl}/live?icao24=${encodeURIComponent(icaos.join(','))}`;
+      const res = await fetch(url, {signal: AbortSignal.timeout(15000)});
+      if(!res.ok){
+        let em='HTTP '+res.status;
+        try{const j=await res.json();if(j.error)em=j.error;}catch(e2){}
+        throw new Error(em);
+      }
+      const data = await res.json();
+      liveAc = data.ac||[];
+      src    = data.source||'Worker';
+    }catch(e){
+      lastErr = e.message;
+      console.warn('Worker /live falló:',e.message,'. Intentando OpenSky directo…');
+    }
+  }
+
+  // ── Intento 2: OpenSky directo desde el navegador ─────────────────
+  // La petición sale con la IP del usuario (no Cloudflare), soporta CORS.
+  // Límite anónimo: ~400 req/día compartidas. Para uso personal es suficiente.
+  if(liveAc===null){
+    try{
+      const qs = icaos.map(i=>'icao24='+i).join('&');
+      const res = await fetch(`https://opensky-network.org/api/states/all?${qs}`,
+                              {signal: AbortSignal.timeout(12000)});
+      if(!res.ok) throw new Error('OpenSky HTTP '+res.status);
+      const data = await res.json();
+      liveAc = normalizeOpenSkyStates(data.states);
+      src    = 'OpenSky';
+    }catch(e){
+      lastErr = lastErr||e.message;
+      console.warn('OpenSky directo también falló:',e.message);
+    }
+  }
+
+  if(liveAc===null){
+    setLed('error','Sin datos');
+    toast('⚠️ Error al obtener datos en vivo: '+lastErr);
     renderAcList(); return;
   }
-  // encodeURIComponent codifica las comas → %2C, evitando el WAF de Cloudflare
-  const url = `${workerUrl}/live?icao24=${encodeURIComponent(icaos)}`;
-  try{
-    const res = await fetch(url, {signal: AbortSignal.timeout(25000)});
-    if(!res.ok){
-      let errMsg = 'HTTP '+res.status;
-      try{ const j=await res.json(); if(j.error) errMsg=j.error; }catch(e2){}
-      throw new Error(errMsg);
-    }
-    const data = await res.json();
-    const src = data.source || 'ADS-B';
-    setLed('on', src+' · '+new Date().toLocaleTimeString('es-ES'));
+
+  setLed('on', src+' · '+new Date().toLocaleTimeString('es-ES'));
 
     // Mapa ICAO → estado normalizado
     const sm = {};
-    if(data.ac){
-      for(const a of data.ac){
+    for(const a of liveAc){
         const on_ground = a.alt_baro === 'ground' || (!a.lat && !a.lon);
         sm[a.hex.toLowerCase()] = {
           icao24:      a.hex,
@@ -320,7 +367,6 @@ async function fetchLive(){
           registration: a.r ?? null,
         };
       }
-    }
 
     const now = Date.now();
     for(const ac of aircraft){
@@ -342,11 +388,6 @@ async function fetchLive(){
       updateMarker(ac,s);
     }
     renderAcList(); renderHistory();
-  }catch(e){
-    console.error(e);
-    setLed('error','Error: '+e.message);
-    toast('⚠️ Error al obtener datos en vivo: '+e.message);
-  }
 }
 
 function addLiveEntry(ac,s){
