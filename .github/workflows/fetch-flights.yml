@@ -94,29 +94,51 @@ jobs:
           fi
 
           # ─── Descargar historial para cada aeronave ───
+          NEEDS_AUTH=false
+
           for ICAO in $ICAOS; do
             echo ""
             echo "── $ICAO ──────────────────────────────"
             echo "[]" > /tmp/flights_${ICAO}.json
 
             END=$NOW
-            while [ $END -gt $BEGIN ]; do
+            SKIP_ICAO=false
+            while [ $END -gt $BEGIN ] && [ "$SKIP_ICAO" = "false" ]; do
               START=$((END - CHUNK))
               [ $START -lt $BEGIN ] && START=$BEGIN
 
               URL="https://opensky-network.org/api/flights/aircraft?icao24=${ICAO}&begin=${START}&end=${END}"
 
+              # Capturar código HTTP y body por separado
               if [ -n "$TOKEN" ]; then
-                curl -s --max-time 20 \
+                HTTP_CODE=$(curl -s --max-time 20 -w "%{http_code}" \
                   -H "Authorization: Bearer $TOKEN" \
-                  "$URL" > /tmp/chunk.json 2>/dev/null \
-                || echo "null" > /tmp/chunk.json
+                  "$URL" -o /tmp/chunk.json 2>/dev/null || echo "000")
               else
-                curl -s --max-time 20 "$URL" > /tmp/chunk.json 2>/dev/null \
-                || echo "null" > /tmp/chunk.json
+                HTTP_CODE=$(curl -s --max-time 20 -w "%{http_code}" \
+                  "$URL" -o /tmp/chunk.json 2>/dev/null || echo "000")
               fi
 
-              ICAO=$ICAO python3 /tmp/merge_flights.py
+              echo "  HTTP $HTTP_CODE ($(date -d @$START +%Y-%m-%d) → $(date -d @$END +%Y-%m-%d))"
+
+              if [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; then
+                echo "  ✗ OpenSky requiere autenticación para /flights/aircraft"
+                echo "    → Añade OPENSKY_CLIENT_ID y OPENSKY_CLIENT_SECRET en"
+                echo "      GitHub → Settings → Secrets and variables → Actions"
+                NEEDS_AUTH=true
+                SKIP_ICAO=true
+                continue
+              elif [ "$HTTP_CODE" = "200" ]; then
+                ICAO=$ICAO python3 /tmp/merge_flights.py
+              elif [ "$HTTP_CODE" = "204" ] || [ "$HTTP_CODE" = "404" ]; then
+                echo "  — Sin vuelos en este período"
+              elif [ "$HTTP_CODE" = "429" ]; then
+                echo "  ⚠ Rate-limit (429) — esperando 30s..."
+                sleep 30
+                continue   # reintentar mismo chunk
+              else
+                echo "  ✗ HTTP $HTTP_CODE inesperado — saltando chunk"
+              fi
 
               END=$((END - CHUNK))
               sleep 2
@@ -126,6 +148,21 @@ jobs:
             COUNT=$(python3 -c "import json; print(len(json.load(open('flights_${ICAO}.json'))))")
             echo "✓ flights_${ICAO}.json → $COUNT vuelos (90 días)"
           done
+
+          if [ "$NEEDS_AUTH" = "true" ]; then
+            echo ""
+            echo "══════════════════════════════════════════════"
+            echo "⚠ AUTENTICACIÓN REQUERIDA"
+            echo "  OpenSky exige credenciales para /flights/aircraft."
+            echo "  Pasos:"
+            echo "  1. Regístrate gratis en https://opensky-network.org"
+            echo "  2. Ve a My OpenSky → Clients → Create client"
+            echo "  3. Añade en GitHub Secrets:"
+            echo "       OPENSKY_CLIENT_ID     = <tu client_id>"
+            echo "       OPENSKY_CLIENT_SECRET = <tu client_secret>"
+            echo "  4. Vuelve a ejecutar este workflow"
+            echo "══════════════════════════════════════════════"
+          fi
 
       - name: Preserve current live data from data branch
         run: |
