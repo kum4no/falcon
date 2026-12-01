@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>🦅 Falcon Tracker — Gobierno de España</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    :root{--bg:#07090f;--surface:#0d1117;--surface2:#161b22;--surface3:#21262d;--border:#30363d;--text:#e6edf3;--muted:#7d8590;--accent:#388bfd;--accent-dim:rgba(56,139,253,.1);--green:#3fb950;--green-dim:rgba(63,185,80,.12);--red:#f85149;--red-dim:rgba(248,81,73,.12);--yellow:#d29922;--yellow-dim:rgba(210,153,34,.12);--es-red:#c60b1e;--es-yellow:#ffc400}
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:var(--bg);color:var(--text);font-family:-apple-system,'Segoe UI',system-ui,sans-serif;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+    header{background:var(--surface);border-bottom:1px solid var(--border);padding:0 16px;height:50px;display:flex;align-items:center;gap:14px;flex-shrink:0;position:relative;z-index:1000}
+    .es-flag{width:28px;height:19px;border-radius:2px;overflow:hidden;flex-shrink:0;display:flex;flex-direction:column;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+    .es-flag-r{flex:1;background:var(--es-red)}.es-flag-y{flex:1.4;background:var(--es-yellow)}
+    .header-title{font-size:.92rem;font-weight:700;letter-spacing:.3px;white-space:nowrap}
+    .header-title .accent{color:var(--es-yellow)}
+    .hgap{flex:1}
+    .pill{display:flex;align-items:center;gap:6px;font-size:.7rem;color:var(--muted);background:var(--surface2);border:1px solid var(--border);border-radius:20px;padding:3px 10px;white-space:nowrap}
+    .led{width:7px;height:7px;border-radius:50%;background:var(--muted);transition:background .4s;flex-shrink:0}
+    .led.on{background:var(--green);box-shadow:0 0 6px var(--green);animation:blink 2s ease-in-out infinite}
+    .led.error{background:var(--red)}.led.busy{background:var(--yellow);animation:blink .6s ease-in-out infinite}
+    @keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+    .btn{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 11px;font-size:.72rem;cursor:pointer;transition:background .15s,border-color .15s;white-space:nowrap}
+    .btn:hover{background:var(--surface3);border-color:var(--muted)}
+    .btn.primary{background:var(--accent-dim);border-color:var(--accent);color:var(--accent)}
+    .btn.danger{background:var(--red-dim);border-color:var(--red);color:var(--red)}
+    .btn.success{background:var(--green-dim);border-color:var(--green);color:var(--green)}
+    .btn:disabled{opacity:.45;cursor:not-allowed}
+    .app-body{display:flex;flex:1;min-height:0}
+    .sidebar{width:310px;flex-shrink:0;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden}
+    .stabs{display:flex;border-bottom:1px solid var(--border);flex-shrink:0}
+    .stab{flex:1;padding:8px 0;text-align:center;font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;transition:color .15s,border-color .15s}
+    .stab.active{color:var(--accent);border-bottom-color:var(--accent)}
+    .panel{display:none;flex-direction:column;overflow-y:auto;flex:1;min-height:0}
+    .panel.active{display:flex}
+    .ac-card{border-bottom:1px solid var(--border);padding:12px 14px;cursor:pointer;transition:background .15s;position:relative}
+    .ac-card:hover{background:var(--surface2)}.ac-card.sel{background:var(--surface2)}
+    .ac-card.sel::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);border-radius:0 2px 2px 0}
+    .ac-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:3px}
+    .ac-name{font-weight:700;font-size:.9rem;display:flex;align-items:center;gap:5px}
+    .ac-reg{font-size:.67rem;font-weight:400;color:var(--muted);font-family:monospace}
+    .ac-model{font-size:.67rem;color:var(--muted);margin-bottom:7px}
+    .badge{font-size:.6rem;font-weight:700;letter-spacing:.5px;text-transform:uppercase;padding:2px 7px;border-radius:20px;border:1px solid}
+    .badge.airborne{background:var(--green-dim);color:var(--green);border-color:var(--green)}
+    .badge.ground{background:var(--surface3);color:var(--muted);border-color:var(--border)}
+    .badge.offline{background:var(--yellow-dim);color:var(--yellow);border-color:var(--yellow)}
+    .ac-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+    .stat{background:var(--bg);border-radius:5px;padding:5px 6px}
+    .stat-l{font-size:.59rem;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:2px}
+    .stat-v{font-size:.74rem;font-weight:600;font-variant-numeric:tabular-nums}
+    .hist-bar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--border);flex-shrink:0}
+    .hist-cnt{font-size:.7rem;color:var(--muted);flex:1}
+    .hist-list{overflow-y:auto;flex:1}
+    .hi{padding:9px 14px;border-bottom:1px solid rgba(48,54,61,.5);font-size:.72rem;cursor:pointer;transition:background .1s}
+    .hi:hover{background:var(--surface2)}
+    .hi-time{color:var(--muted);font-size:.63rem;margin-bottom:2px;font-variant-numeric:tabular-nums}
+    .hi-main{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px}
+    .hi-name{font-weight:700;font-size:.78rem}
+    .hi-cs{font-family:monospace;font-size:.67rem;background:var(--surface3);padding:1px 5px;border-radius:3px;flex-shrink:0}
+    .hi-route{font-weight:700;color:var(--accent);font-size:.78rem;margin-bottom:3px}
+    .hi-detail{color:var(--muted);font-size:.67rem;display:flex;gap:5px;flex-wrap:wrap}
+    .hi-tag{background:var(--surface3);border-radius:3px;padding:1px 5px}
+    .empty{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:120px;gap:8px;color:var(--muted);font-size:.78rem;padding:20px;text-align:center;line-height:1.6}
+    .empty .ico{font-size:2rem;opacity:.35}
+    .set-body{padding:12px;display:flex;flex-direction:column;gap:14px;overflow-y:auto;flex:1}
+    .set-label{font-size:.66rem;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin-bottom:6px;font-weight:700}
+    .ae{background:var(--surface2);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+    .ae-hdr{display:grid;grid-template-columns:1fr 100px 30px;gap:1px;padding:5px 8px;background:var(--surface3);font-size:.62rem;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.5px}
+    .ae-row{display:grid;grid-template-columns:1fr 100px 30px;gap:4px;border-top:1px solid var(--border);align-items:center;padding:5px 8px}
+    .ae-row input{background:var(--surface3);border:1px solid transparent;border-radius:4px;color:var(--text);padding:3px 6px;font-size:.72rem;font-family:monospace;width:100%;min-width:0}
+    .ae-row input:focus{outline:none;border-color:var(--accent)}
+    .ae-del{text-align:center;cursor:pointer;color:var(--red);font-size:.85rem;padding:2px}
+    .import-box{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}
+    .irow{display:flex;gap:6px}
+    .irow input{flex:1;background:var(--surface3);border:1px solid var(--border);border-radius:5px;color:var(--text);padding:5px 8px;font-size:.75rem;min-width:0}
+    .irow input:focus{outline:none;border-color:var(--accent)}
+    .irow input::placeholder{color:var(--muted)}
+    #import-st{font-size:.68rem;color:var(--muted);min-height:1.1em;line-height:1.5}
+    .iv-row{display:flex;align-items:center;gap:8px}
+    .iv-row input[type=range]{flex:1;accent-color:var(--accent)}
+    .iv-val{font-weight:700;min-width:38px;text-align:right;font-variant-numeric:tabular-nums;font-size:.8rem}
+    .infobox{border-radius:8px;padding:10px 12px;font-size:.7rem;line-height:1.65}
+    .infobox.yellow{background:var(--yellow-dim);border:1px solid var(--yellow);color:#d29922}
+    .infobox.blue{background:var(--accent-dim);border:1px solid var(--accent);color:#93c5fd}
+    .infobox a{color:inherit}
+    .sourcebox{font-size:.68rem;color:var(--muted);line-height:1.6}
+    .map-wrap{flex:1;display:flex;flex-direction:column;min-width:0}
+    #map{flex:1;min-height:0}
+    .leaflet-popup-content-wrapper{background:var(--surface)!important;color:var(--text)!important;border:1px solid var(--border)!important;border-radius:8px!important;box-shadow:0 8px 24px rgba(0,0,0,.55)!important}
+    .leaflet-popup-tip{background:var(--surface)!important}
+    .pop{font-size:.78rem;min-width:210px}
+    .pop-name{font-weight:700;font-size:.95rem;margin-bottom:2px}
+    .pop-model{color:var(--muted);margin-bottom:10px;font-size:.7rem}
+    .pop-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+    .pop-stat{background:var(--surface2);border-radius:5px;padding:6px 8px}
+    .pop-sl{font-size:.61rem;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+    .pop-sv{font-weight:700;margin-top:2px}
+    .pop-ts{color:var(--muted);font-size:.63rem;margin-top:8px;text-align:right}
+    #toast{position:fixed;bottom:16px;right:16px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:.78rem;max-width:300px;z-index:9999;opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none}
+    #toast.show{opacity:1;transform:translateY(0)}
+    ::-webkit-scrollbar{width:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="es-flag"><div class="es-flag-r"></div><div class="es-flag-y"></div><div class="es-flag-r"></div></div>
+  <div class="header-title">🦅 Falcon Tracker &nbsp;·&nbsp; <span class="accent">Gobierno de España</span></div>
+  <div class="hgap"></div>
+  <div class="pill"><div class="led" id="api-led"></div><span id="api-txt">Conectando…</span></div>
+  <div class="pill">⏱ <span id="cdlabel">—</span></div>
+  <button class="btn primary" onclick="manualRefresh()">↺ Actualizar</button>
+</header>
+
+<div class="app-body">
+  <div class="sidebar">
+    <div class="stabs">
+      <div class="stab active" id="tab-aircraft" onclick="switchTab('aircraft')">✈ Aeronaves</div>
+      <div class="stab" id="tab-history" onclick="switchTab('history')">📋 Histórico</div>
+      <div class="stab" id="tab-settings" onclick="switchTab('settings')">⚙ Config</div>
+    </div>
+
+    <div class="panel active" id="panel-aircraft">
+      <div id="ac-list"><div class="empty"><div class="ico">📡</div>Obteniendo datos…</div></div>
+    </div>
+
+    <div class="panel" id="panel-history">
+      <div class="hist-bar">
+        <span class="hist-cnt" id="hist-cnt">0 registros</span>
+        <button class="btn success" onclick="exportCSV()">⬇ CSV</button>
+        <button class="btn danger" onclick="clearHistory()">🗑</button>
+      </div>
+      <div class="hist-list" id="hist-list">
+        <div class="empty"><div class="ico">🗂</div>El histórico se llena automáticamente. Para datos pasados, despliega el Worker de OpenSky (ver Config).</div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-settings">
+      <div class="set-body">
+
+        <div>
+          <div class="set-label">📥 Importar histórico — OpenSky Worker</div>
+          <div class="import-box">
+            <div style="font-size:.7rem;color:var(--muted);line-height:1.6">
+              Despliega <code style="background:var(--surface3);padding:1px 5px;border-radius:3px;color:var(--text)">opensky_worker.js</code> en Cloudflare Workers (gratis), pon aquí la URL y pulsa importar.
+            </div>
+            <div class="irow">
+              <input id="worker-url" placeholder="https://tu-worker.workers.dev" type="url">
+            </div>
+            <div class="irow">
+              <input id="osk-days" type="number" value="30" min="1" max="90" style="max-width:80px" placeholder="Días">
+              <button class="btn primary" id="import-btn" onclick="importHistory()" style="flex:1">📥 Importar últimos N días</button>
+            </div>
+            <div id="import-st"></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="set-label">Aeronaves monitorizadas</div>
+          <div class="ae" id="ae">
+            <div class="ae-hdr"><span>Nombre · Modelo</span><span>ICAO24</span><span></span></div>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:8px">
+            <button class="btn" onclick="addAcRow()">+ Añadir</button>
+            <button class="btn primary" onclick="saveSettings()">💾 Guardar</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="set-label">Intervalo de actualización en vivo</div>
+          <div class="iv-row">
+            <input type="range" id="iv-range" min="30" max="300" step="30" value="120" oninput="updateIvLabel()">
+            <span class="iv-val" id="iv-val">120 s</span>
+          </div>
+        </div>
+
+        <div class="infobox blue">
+          ✈ <strong>Fuente en vivo: adsb.fi</strong><br>
+          API pública gratuita, sin cuenta, sin CORS. Datos ADS-B en tiempo real de receptores globales.
+        </div>
+
+        <div class="infobox yellow">
+          ⚠️ <strong>Códigos ICAO24</strong>: Verifica en <a href="https://globe.adsbexchange.com/" target="_blank">ADS-B Exchange</a> buscando por matrícula (45-01…) o indicativo "MRTA".
+        </div>
+
+        <div class="sourcebox">En vivo: <strong style="color:var(--text)">adsb.fi</strong> · Histórico: <strong style="color:var(--text)">OpenSky Network</strong> (vía Cloudflare Worker)</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="map-wrap"><div id="map"></div></div>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ═══════════════════════════
+// CONFIG
+// ═══════════════════════════
+const DEFAULT_AC = [
+  { icao:'340187', name:'T.18-1', model:'Dassault Falcon 900B',  reg:'45-01' },
+  { icao:'340188', name:'T.18-2', model:'Dassault Falcon 900B',  reg:'45-02' },
+  { icao:'340189', name:'T.18-3', model:'Dassault Falcon 900B',  reg:'45-03' },
+  { icao:'34018a', name:'T.18-4', model:'Dassault Falcon 900EX', reg:'45-04' },
+  { icao:'34018b', name:'T.18-5', model:'Dassault Falcon 900EX', reg:'45-05' },
+];
+const SK_HIST='falcon_hist_v4', SK_AC='falcon_ac_v4', SK_IV='falcon_iv_v4', SK_WU='falcon_worker_v4';
+const MAX_HIST=600, MAX_TRACK=60;
+
+// ═══════════════════════════
+// STATE
+// ═══════════════════════════
+let aircraft   = load(SK_AC, DEFAULT_AC);
+let history    = load(SK_HIST, []);
+let interval_s = load(SK_IV, 120);
+let liveData   = {}, markers = {}, tracks = {}, trackData = {};
+let cdVal = interval_s, cdTimer = null, selectedAC = null;
+
+function load(k,def){ try{ const v=localStorage.getItem(k); return v?JSON.parse(v):def; }catch{ return def; } }
+function save(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch{} }
+
+// ═══════════════════════════
+// FORMAT
+// ═══════════════════════════
+function fmtAlt(m){ return m==null?'—':Math.round(m).toLocaleString('es')+' m'; }
+function fmtSpd(ms){ return ms==null?'—':Math.round(ms*3.6)+' km/h'; }  // m/s → km/h
+function fmtHdg(d){ return d==null?'—':['N','NE','E','SE','S','SO','O','NO'][Math.round(d/45)%8]+' '+Math.round(d)+'°'; }
+function fmtDur(s){ if(!s||s<=0)return'—'; const h=Math.floor(s/3600),m=Math.floor((s%3600)/60); return h?`${h}h ${m}min`:`${m}min`; }
+function fmtDT(iso){ return new Date(iso).toLocaleString('es-ES',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }
+
+function toast(msg,ms=3000){
+  const el=document.getElementById('toast');
+  el.textContent=msg; el.classList.add('show');
+  clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'),ms);
+}
+function setLed(cls,txt){ document.getElementById('api-led').className='led '+cls; document.getElementById('api-txt').textContent=txt; }
+
+// ═══════════════════════════
+// MAP
+// ═══════════════════════════
+const map = L.map('map',{center:[40.4,-3.7],zoom:5});
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_matter/{z}/{x}/{y}{r}.png',{
+  attribution:'© OpenStreetMap © CARTO',subdomains:'abcd',maxZoom:19
+}).addTo(map);
+
+function planeIcon(hdg,airborne){
+  const rot=hdg??0, fill=airborne?'#3fb950':'#7d8590';
+  return L.divIcon({
+    html:`<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36"><g transform="rotate(${rot} 18 18)" filter="drop-shadow(0 2px 5px rgba(0,0,0,.7))"><path d="M18 4L22 16L31 18L22 20L19.5 29L18 27L16.5 29L14 20L5 18L14 16Z" fill="${fill}" opacity=".95"/></g></svg>`,
+    iconSize:[36,36],iconAnchor:[18,18],className:''
+  });
+}
+
+function openPopup(ac,s){
+  if(!s) return;
+  const aib=!s.on_ground;
+  L.popup({maxWidth:275}).setLatLng([s.latitude,s.longitude]).setContent(`
+    <div class="pop">
+      <div class="pop-name">🦅 ${ac.name} <span style="font-weight:400;font-size:.7rem;color:var(--muted)">${ac.reg}</span></div>
+      <div class="pop-model">${ac.model}</div>
+      <div class="pop-grid">
+        <div class="pop-stat"><div class="pop-sl">Estado</div><div class="pop-sv" style="color:${aib?'var(--green)':'var(--muted)'}">${aib?'✈ En vuelo':'🛬 En tierra'}</div></div>
+        <div class="pop-stat"><div class="pop-sl">Indicativo</div><div class="pop-sv">${s.callsign?.trim()||'—'}</div></div>
+        <div class="pop-stat"><div class="pop-sl">Altitud</div><div class="pop-sv">${fmtAlt(s.baro_altitude)}</div></div>
+        <div class="pop-stat"><div class="pop-sl">Velocidad</div><div class="pop-sv">${fmtSpd(s.velocity)}</div></div>
+        <div class="pop-stat"><div class="pop-sl">Rumbo</div><div class="pop-sv">${fmtHdg(s.true_track)}</div></div>
+        <div class="pop-stat"><div class="pop-sl">Squawk</div><div class="pop-sv">${s.squawk||'—'}</div></div>
+      </div>
+      <div class="pop-ts">ICAO24: ${ac.icao.toUpperCase()} · ${new Date().toLocaleTimeString('es-ES')}</div>
+    </div>`).openOn(map);
+}
+
+// ═══════════════════════════
+// LIVE API — adsb.fi
+// (soporta CORS desde el navegador, sin auth, gratis)
+// ═══════════════════════════
+async function fetchLive(){
+  setLed('busy','Actualizando…');
+  const icaos = aircraft.map(a=>a.icao.toLowerCase()).join(',');
+  const url = `https://api.adsb.fi/v1/aircraft?icao=${icaos}`;
+  try{
+    const res = await fetch(url, {signal: AbortSignal.timeout(20000)});
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const data = await res.json();
+    setLed('on','adsb.fi · '+new Date().toLocaleTimeString('es-ES'));
+
+    // Mapa ICAO → estado normalizado
+    const sm = {};
+    if(data.ac){
+      for(const a of data.ac){
+        const on_ground = a.alt_baro === 'ground' || (!a.lat && !a.lon);
+        sm[a.hex.toLowerCase()] = {
+          icao24:      a.hex,
+          callsign:    a.flight,
+          latitude:    a.lat   ?? null,
+          longitude:   a.lon   ?? null,
+          // adsb.fi devuelve pies → convertir a metros
+          baro_altitude: (!on_ground && typeof a.alt_baro === 'number') ? a.alt_baro * 0.3048 : null,
+          on_ground,
+          // adsb.fi devuelve nudos → convertir a m/s (fmtSpd hace m/s → km/h)
+          velocity:    typeof a.gs === 'number' ? a.gs * 0.514444 : null,
+          true_track:  a.track ?? null,
+          squawk:      a.squawk ?? null,
+          registration: a.r ?? null,
+        };
+      }
+    }
+
+    const now = Date.now();
+    for(const ac of aircraft){
+      const key = ac.icao.toLowerCase();
+      const s = sm[key] || null;
+      liveData[key] = s;
+      if(s && !s.on_ground && s.latitude != null){
+        const last = history.find(h=>h.icao===ac.icao && h.source==='live');
+        if(!last || now-new Date(last.ts).getTime() >= 5*60*1000)
+          addLiveEntry(ac, s);
+        if(!trackData[key]) trackData[key]=[];
+        trackData[key].push([s.latitude,s.longitude]);
+        if(trackData[key].length>MAX_TRACK) trackData[key].shift();
+        updateTrail(key);
+      } else if(trackData[key]){
+        if(tracks[key]){map.removeLayer(tracks[key]);delete tracks[key];}
+        delete trackData[key];
+      }
+      updateMarker(ac,s);
+    }
+    renderAcList(); renderHistory();
+  }catch(e){
+    console.error(e);
+    setLed('error','Error: '+e.message);
+    toast('⚠️ Error al contactar adsb.fi: '+e.message);
+  }
+}
+
+function addLiveEntry(ac,s){
+  history.unshift({
+    _key:'live_'+ac.icao+'_'+Date.now(),
+    ts:new Date().toISOString(), icao:ac.icao, name:ac.name, reg:ac.reg,
+    callsign:s.callsign?.trim()||'—', airborne:true,
+    alt:s.baro_altitude!=null?Math.round(s.baro_altitude):null,
+    spd:s.velocity!=null?Math.round(s.velocity*3.6):null,
+    hdg:s.true_track!=null?Math.round(s.true_track):null,
+    lat:s.latitude!=null?+s.latitude.toFixed(5):null,
+    lon:s.longitude!=null?+s.longitude.toFixed(5):null,
+    squawk:s.squawk||null, dep:null, arr:null, source:'live'
+  });
+  if(history.length>MAX_HIST) history=history.slice(0,MAX_HIST);
+  save(SK_HIST,history);
+}
+
+// ═══════════════════════════
+// MAP HELPERS
+// ═══════════════════════════
+function updateMarker(ac,s){
+  const key=ac.icao.toLowerCase();
+  if(!s||!s.latitude||!s.longitude){
+    if(markers[key]){map.removeLayer(markers[key]);delete markers[key];} return;
+  }
+  const ll=[s.latitude,s.longitude], aib=!s.on_ground, icon=planeIcon(s.true_track,aib);
+  if(markers[key]) markers[key].setLatLng(ll).setIcon(icon);
+  else markers[key]=L.marker(ll,{icon}).addTo(map).bindTooltip(ac.name,{direction:'top'});
+  markers[key].off('click').on('click',()=>openPopup(ac,s));
+}
+
+function updateTrail(key){
+  const pts=trackData[key]; if(!pts||pts.length<2) return;
+  if(tracks[key]) tracks[key].setLatLngs(pts);
+  else tracks[key]=L.polyline(pts,{color:'#388bfd',weight:2,opacity:.4,dashArray:'4 7'}).addTo(map);
+}
+
+// ═══════════════════════════
+// HISTORICAL IMPORT — vía Cloudflare Worker
+// ═══════════════════════════
+async function importHistory(){
+  const workerUrl = document.getElementById('worker-url').value.trim().replace(/\/$/,'');
+  const days = Math.min(Math.max(parseInt(document.getElementById('osk-days').value)||30,1),90);
+  if(!workerUrl){ setImportSt('⚠️ Introduce la URL de tu Cloudflare Worker'); return; }
+  if(!workerUrl.startsWith('http')){ setImportSt('⚠️ URL inválida'); return; }
+
+  save(SK_WU, workerUrl);
+  const btn=document.getElementById('import-btn');
+  btn.disabled=true; btn.textContent='Importando…';
+
+  const now=Math.floor(Date.now()/1000);
+  const CHUNK=7*86400;
+  const chunks=[];
+  for(let end=now; end>now-days*86400; end-=CHUNK)
+    chunks.push({end, begin:Math.max(end-CHUNK, now-days*86400)});
+
+  const existKeys=new Set(history.filter(h=>h.source==='opensky').map(h=>h._key));
+  let total=0, dupes=0, errors=0;
+
+  for(let ai=0; ai<aircraft.length; ai++){
+    const ac=aircraft[ai];
+    setImportSt(`[${ai+1}/${aircraft.length}] ${ac.name} — ${chunks.length} semana(s)…`);
+    for(const chunk of chunks){
+      try{
+        const url=`${workerUrl}/flights?icao24=${ac.icao.toLowerCase()}&begin=${chunk.begin}&end=${chunk.end}`;
+        const res=await fetch(url,{signal:AbortSignal.timeout(30000)});
+        if(res.status===404||res.status===204) continue;
+        if(!res.ok){ errors++; continue; }
+        const flights=await res.json();
+        if(!Array.isArray(flights)) continue;
+        for(const f of flights){
+          const key=`osk_${ac.icao}_${f.firstSeen}`;
+          if(existKeys.has(key)){ dupes++; continue; }
+          existKeys.add(key);
+          history.push({
+            _key:key,
+            ts:new Date(f.firstSeen*1000).toISOString(),
+            icao:ac.icao, name:ac.name, reg:ac.reg,
+            callsign:f.callsign?.trim()||'—',
+            airborne:true, alt:null, spd:null, hdg:null, lat:null, lon:null, squawk:null,
+            dep:f.estDepartureAirport||null,
+            arr:f.estArrivalAirport||null,
+            dur:f.lastSeen&&f.firstSeen?f.lastSeen-f.firstSeen:null,
+            firstSeen:f.firstSeen, lastSeen:f.lastSeen, source:'opensky'
+          });
+          total++;
+        }
+      }catch(e){ errors++; console.warn(e); }
+    }
+  }
+
+  history.sort((a,b)=>new Date(b.ts)-new Date(a.ts));
+  history=history.slice(0,MAX_HIST);
+  save(SK_HIST,history); renderHistory();
+  btn.disabled=false; btn.textContent='📥 Importar últimos N días';
+  const msg=`✅ ${total} vuelos nuevos${dupes?' ('+dupes+' ya existían)':''}${errors?' · '+errors+' errores':''}`;
+  setImportSt(msg); toast(msg);
+}
+
+function setImportSt(txt){ document.getElementById('import-st').textContent=txt; }
+
+// ═══════════════════════════
+// HISTORY RENDER
+// ═══════════════════════════
+function renderHistory(){
+  const list=document.getElementById('hist-list');
+  document.getElementById('hist-cnt').textContent=history.length+' registros';
+  if(!history.length){
+    list.innerHTML='<div class="empty"><div class="ico">🗂</div>El histórico se llena con vuelos en vivo. Para importar datos pasados, configura el Worker en la pestaña Config.</div>';
+    return;
+  }
+  list.innerHTML=history.slice(0,300).map(e=>{
+    const dur=e.dur?fmtDur(e.dur):(e.lastSeen&&e.firstSeen?fmtDur(e.lastSeen-e.firstSeen):null);
+    return `<div class="hi" onclick="flyHist(${e.lat},${e.lon})">
+      <div class="hi-time">${fmtDT(e.ts)}${e.source==='opensky'?' · hist':''}</div>
+      <div class="hi-main">
+        <span class="hi-name">${e.name} <span style="color:var(--muted);font-weight:400;font-size:.67rem">${e.reg}</span></span>
+        <span class="hi-cs">${e.callsign}</span>
+      </div>
+      ${(e.dep||e.arr)?`<div class="hi-route">${e.dep||'?'} → ${e.arr||'?'}${dur?` <span style="color:var(--muted);font-weight:400;font-size:.65rem">${dur}</span>`:''}</div>`:''}
+      <div class="hi-detail">
+        <span class="hi-tag">${e.airborne?'✈ Vuelo':'🛬 Tierra'}</span>
+        ${e.alt!=null?`<span class="hi-tag">${e.alt.toLocaleString('es')} m</span>`:''}
+        ${e.spd!=null?`<span class="hi-tag">${e.spd} km/h</span>`:''}
+        ${e.lat!=null?`<span class="hi-tag">${e.lat}, ${e.lon}</span>`:''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function flyHist(lat,lon){ if(lat&&lon) map.flyTo([lat,lon],7,{duration:1}); }
+
+function clearHistory(){
+  if(!confirm('¿Borrar todo el histórico?')) return;
+  history=[]; save(SK_HIST,history); renderHistory(); toast('Histórico borrado');
+}
+
+function exportCSV(){
+  if(!history.length){ toast('No hay registros'); return; }
+  const cols=['Fecha/Hora','Aeronave','Matrícula','ICAO24','Indicativo','Dep','Arr','Duración','Estado','Alt(m)','Vel(km/h)','Rumbo','Lat','Lon','Fuente'];
+  const rows=history.map(e=>[fmtDT(e.ts),e.name,e.reg,e.icao.toUpperCase(),e.callsign,e.dep||'',e.arr||'',e.dur?fmtDur(e.dur):'',e.airborne?'En vuelo':'En tierra',e.alt??'',e.spd??'',e.hdg??'',e.lat??'',e.lon??'',e.source||'']);
+  const csv='﻿'+[cols,...rows].map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(';')).join('\n');
+  const a=Object.assign(document.createElement('a'),{href:URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'})),download:`falcon_tracker_${new Date().toISOString().slice(0,10)}.csv`});
+  a.click(); URL.revokeObjectURL(a.href);
+  toast(`✅ ${history.length} registros exportados`);
+}
+
+// ═══════════════════════════
+// AIRCRAFT LIST
+// ═══════════════════════════
+function renderAcList(){
+  const el=document.getElementById('ac-list'); el.innerHTML='';
+  for(const ac of aircraft){
+    const key=ac.icao.toLowerCase(), s=liveData[key];
+    const aib=s&&!s.on_ground, hasPos=s&&s.latitude!=null;
+    const sc=s?(aib?'airborne':'ground'):'offline', st=s?(aib?'En vuelo':'En tierra'):'Sin señal';
+    const card=document.createElement('div');
+    card.className='ac-card'+(selectedAC===key?' sel':'');
+    card.innerHTML=`
+      <div class="ac-top">
+        <div class="ac-name">✈ ${ac.name}<span class="ac-reg">${ac.reg}</span></div>
+        <span class="badge ${sc}">${st}</span>
+      </div>
+      <div class="ac-model">${ac.model} · <span style="font-family:monospace;font-size:.64rem">${ac.icao.toUpperCase()}</span></div>
+      <div class="ac-stats">
+        <div class="stat"><div class="stat-l">Indicativo</div><div class="stat-v" style="font-size:.68rem;font-family:monospace">${s?.callsign?.trim()||'—'}</div></div>
+        <div class="stat"><div class="stat-l">Altitud</div><div class="stat-v">${fmtAlt(s?.baro_altitude)}</div></div>
+        <div class="stat"><div class="stat-l">Velocidad</div><div class="stat-v">${fmtSpd(s?.velocity)}</div></div>
+        <div class="stat"><div class="stat-l">Rumbo</div><div class="stat-v">${s?.true_track!=null?Math.round(s.true_track)+'°':'—'}</div></div>
+      </div>`;
+    card.addEventListener('click',()=>{
+      selectedAC=key;
+      document.querySelectorAll('.ac-card').forEach(c=>c.classList.remove('sel'));
+      card.classList.add('sel');
+      if(hasPos){ map.flyTo([s.latitude,s.longitude],7,{duration:1.2}); setTimeout(()=>{if(markers[key])openPopup(ac,s);},1200); }
+      else toast(ac.name+': sin señal ADS-B ahora mismo');
+    });
+    el.appendChild(card);
+  }
+}
+
+// ═══════════════════════════
+// SETTINGS
+// ═══════════════════════════
+function renderAeEditor(){
+  const el=document.getElementById('ae');
+  el.innerHTML=`<div class="ae-hdr"><span>Nombre · Modelo</span><span>ICAO24</span><span></span></div>`
+    +aircraft.map((ac,i)=>`<div class="ae-row">
+      <div style="display:flex;flex-direction:column;gap:3px">
+        <input id="ae-name-${i}" value="${ac.name}" placeholder="T.18-1">
+        <input id="ae-model-${i}" value="${ac.model}" placeholder="Dassault Falcon 900" style="font-family:sans-serif;font-size:.65rem">
+      </div>
+      <input id="ae-icao-${i}" value="${ac.icao.toUpperCase()}" placeholder="340187" style="text-transform:uppercase">
+      <div class="ae-del" onclick="delAcRow(${i})">✕</div>
+    </div>`).join('');
+  document.getElementById('iv-range').value=interval_s; updateIvLabel();
+  const wu=load(SK_WU,'');
+  if(wu) document.getElementById('worker-url').value=wu;
+}
+
+function addAcRow(){ aircraft.push({icao:'',name:'T.18-X',model:'Dassault Falcon 900',reg:'45-0X'}); renderAeEditor(); }
+function delAcRow(i){ aircraft.splice(i,1); renderAeEditor(); }
+
+function saveSettings(){
+  const updated=[];
+  for(let i=0;i<aircraft.length;i++){
+    const name=document.getElementById(`ae-name-${i}`)?.value.trim();
+    const model=document.getElementById(`ae-model-${i}`)?.value.trim();
+    const icao=document.getElementById(`ae-icao-${i}`)?.value.trim().toLowerCase();
+    if(icao&&name) updated.push({icao,name,model:model||'',reg:aircraft[i].reg||''});
+  }
+  aircraft=updated; interval_s=parseInt(document.getElementById('iv-range').value,10)||120;
+  save(SK_AC,aircraft); save(SK_IV,interval_s);
+  toast('✅ Configuración guardada'); manualRefresh();
+}
+
+function updateIvLabel(){ document.getElementById('iv-val').textContent=document.getElementById('iv-range').value+' s'; }
+
+// ═══════════════════════════
+// TABS / COUNTDOWN
+// ═══════════════════════════
+function switchTab(t){
+  document.querySelectorAll('.stab').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));
+  document.getElementById('tab-'+t).classList.add('active');
+  document.getElementById('panel-'+t).classList.add('active');
+  if(t==='settings') renderAeEditor();
+}
+
+function startCd(){
+  if(cdTimer) clearInterval(cdTimer);
+  cdVal=interval_s;
+  cdTimer=setInterval(()=>{
+    cdVal--;
+    document.getElementById('cdlabel').textContent=cdVal+'s';
+    if(cdVal<=0){ clearInterval(cdTimer); fetchLive().then(startCd); }
+  },1000);
+}
+
+function manualRefresh(){ if(cdTimer) clearInterval(cdTimer); fetchLive().then(startCd); }
+
+// ═══════════════════════════
+// INIT
+// ═══════════════════════════
+renderAcList(); renderHistory();
+setLed('busy','Conectando a adsb.fi…');
+fetchLive().then(startCd);
+</script>
+</body>
+</html>
