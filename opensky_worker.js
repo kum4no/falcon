@@ -1,169 +1,162 @@
 /**
- * Cloudflare Worker — Proxy OpenSky para Falcon Tracker
+ * Cloudflare Worker — Proxy para Falcon Tracker
+ * Formato: Service Worker (compatible con el uploader drag-and-drop de Cloudflare)
  *
- * Variables de entorno requeridas (ponlas en el dashboard de Cloudflare):
- *   OPENSKY_CLIENT_ID     — tu client_id de la cuenta OpenSky
- *   OPENSKY_CLIENT_SECRET — tu client_secret de la cuenta OpenSky
+ * Variables de entorno (Settings → Variables del Worker):
+ *   OPENSKY_CLIENT_ID     — client_id de tu cuenta OpenSky
+ *   OPENSKY_CLIENT_SECRET — client_secret de tu cuenta OpenSky
  *
- * Cómo desplegar (5 min):
- *  1. Ve a https://dash.cloudflare.com → Workers & Pages → Create
- *  2. "Create Worker" → pega este código → Deploy
+ * Rutas:
+ *   GET /live?icao24=340187,340188,...   → datos en vivo de adsb.fi
+ *   GET /flights?icao24=X&begin=T&end=T → histórico de OpenSky
+ *
+ * Cómo desplegar:
+ *  1. Workers & Pages → Create → Create Worker → Edit code (no drag&drop)
+ *  2. Pega este código → Deploy
  *  3. Settings → Variables → añade OPENSKY_CLIENT_ID y OPENSKY_CLIENT_SECRET
- *  4. Copia la URL del Worker (ej. https://falcon-proxy.tuusuario.workers.dev)
- *  5. Pégala en el campo "Worker URL" del Falcon Tracker (pestaña Config)
- *
- * Cómo obtener las credenciales OAuth2 de OpenSky:
- *  1. Crea cuenta en https://opensky-network.org
- *  2. Ve a tu perfil → "API Credentials"
- *  3. Crea un nuevo cliente → guarda client_id y client_secret
- *  (Desde marzo 2026 ya no se acepta usuario/contraseña, solo OAuth2)
+ *  4. Copia la URL del Worker y pégala en el Falcon Tracker (pestaña Config)
  */
 
-// Cache de token en memoria (se mantiene mientras el Worker esté caliente)
-let cachedToken = null;
-let tokenExpiry  = 0;
+// Token OAuth2 en caché (vive mientras el Worker esté caliente, ~minutos)
+var cachedToken = null;
+var tokenExpiry  = 0;
 
-export default {
-  async fetch(request, env) {
+addEventListener('fetch', function(event) {
+  event.respondWith(handleRequest(event.request));
+});
 
-    // ── CORS preflight ──────────────────────────────────────────────
-    if (request.method === 'OPTIONS') {
-      return new Response(null, {
-        status: 204,
-        headers: corsHeaders(),
-      });
-    }
+async function handleRequest(request) {
+  // CORS preflight
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders() });
+  }
+  if (request.method !== 'GET') {
+    return jsonResponse({ error: 'Solo GET' }, 405);
+  }
 
-    // Solo GET
-    if (request.method !== 'GET') {
-      return new Response('Method Not Allowed', { status: 405, headers: corsHeaders() });
-    }
+  var url = new URL(request.url);
 
-    const url = new URL(request.url);
-
-    // ── Ruta en vivo: GET /live?icao24=340187,340188,... ───────────
-    // Proxy a opendata.adsb.fi (que no envía CORS headers desde el browser)
-    if (url.pathname === '/live') {
-      const icaos = url.searchParams.get('icao24');
-      if (!icaos) return json({ error: 'Missing icao24 param' }, 400);
-      try {
-        const fiRes = await fetch(`https://opendata.adsb.fi/api/v2/icao/${icaos}`, {
-          headers: { 'Accept': 'application/json' },
-        });
-        const body = await fiRes.text();
-        return new Response(body, {
-          status: fiRes.status,
-          headers: { ...corsHeaders(), 'Content-Type': 'application/json' },
-        });
-      } catch (e) {
-        return json({ error: 'adsb.fi unreachable: ' + e.message }, 502);
-      }
-    }
-
-    // ── Ruta histórico: GET /flights?icao24=XXXX&begin=EPOCH&end=EPOCH
-    if (url.pathname !== '/flights') {
-      return json({ error: 'Rutas disponibles: /live  /flights' }, 404);
-    }
-
-    const icao24 = url.searchParams.get('icao24');
-    const begin  = url.searchParams.get('begin');
-    const end    = url.searchParams.get('end');
-
-    if (!icao24 || !begin || !end) {
-      return json({ error: 'Missing params: icao24, begin, end' }, 400);
-    }
-
-    // ── Validación básica ───────────────────────────────────────────
-    if (!/^[0-9a-f]{6}$/i.test(icao24))
-      return json({ error: 'Invalid icao24' }, 400);
-    if (isNaN(parseInt(begin)) || isNaN(parseInt(end)))
-      return json({ error: 'begin/end must be UNIX timestamps' }, 400);
-    if (parseInt(end) - parseInt(begin) > 7 * 86400)
-      return json({ error: 'Max range is 7 days per request' }, 400);
-
-    // ── OAuth2 token ────────────────────────────────────────────────
-    let token;
+  // ── /live — datos en vivo vía adsb.fi ────────────────────────────
+  if (url.pathname === '/live') {
+    var icaos = url.searchParams.get('icao24');
+    if (!icaos) return jsonResponse({ error: 'Falta parámetro icao24' }, 400);
     try {
-      token = await getToken(env);
+      var fiRes = await fetch(
+        'https://opendata.adsb.fi/api/v2/icao/' + icaos,
+        { headers: { 'Accept': 'application/json' } }
+      );
+      var body = await fiRes.text();
+      return new Response(body, {
+        status: fiRes.status,
+        headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
+      });
     } catch (e) {
-      return json({ error: 'OAuth2 error: ' + e.message }, 502);
+      return jsonResponse({ error: 'adsb.fi no disponible: ' + e.message }, 502);
+    }
+  }
+
+  // ── /flights — histórico de OpenSky ──────────────────────────────
+  if (url.pathname === '/flights') {
+    var icao24 = url.searchParams.get('icao24');
+    var begin  = url.searchParams.get('begin');
+    var end    = url.searchParams.get('end');
+
+    if (!icao24 || !begin || !end)
+      return jsonResponse({ error: 'Faltan parámetros: icao24, begin, end' }, 400);
+    if (!/^[0-9a-f]{6}$/i.test(icao24))
+      return jsonResponse({ error: 'icao24 inválido' }, 400);
+    if (parseInt(end) - parseInt(begin) > 7 * 86400)
+      return jsonResponse({ error: 'Rango máximo: 7 días por petición' }, 400);
+
+    var token;
+    try {
+      token = await getToken();
+    } catch (e) {
+      return jsonResponse({ error: 'Error OAuth2: ' + e.message }, 502);
     }
 
-    // ── Llamada a OpenSky ───────────────────────────────────────────
-    const osUrl = `https://opensky-network.org/api/flights/aircraft?icao24=${icao24.toLowerCase()}&begin=${begin}&end=${end}`;
-    let osRes;
+    var osUrl = 'https://opensky-network.org/api/flights/aircraft'
+      + '?icao24=' + icao24.toLowerCase()
+      + '&begin=' + begin
+      + '&end=' + end;
+
+    var osRes;
     try {
       osRes = await fetch(osUrl, {
-        headers: { 'Authorization': 'Bearer ' + token },
-        cf: { cacheTtl: 300 },   // Cloudflare cachea la respuesta 5 min
+        headers: { 'Authorization': 'Bearer ' + token }
       });
     } catch (e) {
-      return json({ error: 'OpenSky unreachable: ' + e.message }, 502);
+      return jsonResponse({ error: 'OpenSky no disponible: ' + e.message }, 502);
     }
 
     if (osRes.status === 404 || osRes.status === 204) {
-      return new Response('[]', { status: 200, headers: { ...corsHeaders(), 'Content-Type': 'application/json' } });
+      return new Response('[]', {
+        status: 200,
+        headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
+      });
     }
     if (!osRes.ok) {
-      return json({ error: `OpenSky returned ${osRes.status}` }, osRes.status);
+      return jsonResponse({ error: 'OpenSky devolvió ' + osRes.status }, osRes.status);
     }
 
-    const body = await osRes.text();
-    return new Response(body, {
+    var osBody = await osRes.text();
+    return new Response(osBody, {
       status: 200,
-      headers: { ...corsHeaders(), 'Content-Type': 'application/json' },
+      headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
     });
-  },
-};
+  }
 
-// ────────────────────────────────────────────────────────────────────
-// OAuth2 client_credentials — reutiliza el token hasta que expire
-// ────────────────────────────────────────────────────────────────────
-async function getToken(env) {
-  const now = Date.now();
-  if (cachedToken && now < tokenExpiry - 30_000) return cachedToken;
+  return jsonResponse({ error: 'Rutas: /live  /flights' }, 404);
+}
 
-  if (!env.OPENSKY_CLIENT_ID || !env.OPENSKY_CLIENT_SECRET)
-    throw new Error('Missing OPENSKY_CLIENT_ID or OPENSKY_CLIENT_SECRET environment variables');
+// ── OAuth2 para OpenSky ───────────────────────────────────────────
+async function getToken() {
+  var now = Date.now();
+  if (cachedToken && now < tokenExpiry - 30000) return cachedToken;
 
-  const res = await fetch(
+  // Variables de entorno accesibles como globales en Service Worker format
+  var clientId     = typeof OPENSKY_CLIENT_ID     !== 'undefined' ? OPENSKY_CLIENT_ID     : '';
+  var clientSecret = typeof OPENSKY_CLIENT_SECRET !== 'undefined' ? OPENSKY_CLIENT_SECRET : '';
+
+  if (!clientId || !clientSecret)
+    throw new Error('Faltan variables OPENSKY_CLIENT_ID / OPENSKY_CLIENT_SECRET en Settings → Variables');
+
+  var body = 'grant_type=client_credentials'
+    + '&client_id='     + encodeURIComponent(clientId)
+    + '&client_secret=' + encodeURIComponent(clientSecret);
+
+  var res = await fetch(
     'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type:    'client_credentials',
-        client_id:     env.OPENSKY_CLIENT_ID,
-        client_secret: env.OPENSKY_CLIENT_SECRET,
-      }),
+      body: body
     }
   );
 
   if (!res.ok) {
-    const txt = await res.text().catch(()=>'');
-    throw new Error(`Token HTTP ${res.status}: ${txt.slice(0,200)}`);
+    var txt = await res.text().catch(function(){ return ''; });
+    throw new Error('Token HTTP ' + res.status + ': ' + txt.slice(0, 200));
   }
 
-  const data = await res.json();
+  var data = await res.json();
   cachedToken = data.access_token;
   tokenExpiry = now + data.expires_in * 1000;
   return cachedToken;
 }
 
-// ────────────────────────────────────────────────────────────────────
-// Helpers
-// ────────────────────────────────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────────
 function corsHeaders() {
   return {
     'Access-Control-Allow-Origin':  '*',
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type'
   };
 }
 
-function json(obj, status = 200) {
+function jsonResponse(obj, status) {
   return new Response(JSON.stringify(obj), {
-    status,
-    headers: { ...corsHeaders(), 'Content-Type': 'application/json' },
+    status: status || 200,
+    headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
   });
 }
