@@ -46,40 +46,62 @@ async function handleRequest(request) {
       .map(function(s) { return s.trim().toLowerCase(); })
       .filter(Boolean);
 
+    var osLiveUrl = 'https://opensky-network.org/api/states/all?'
+      + icaoList.map(function(i) { return 'icao24=' + i; }).join('&');
+
+    // ── Fuente 1: OpenSky anónimo (sin token) ────────────────────────
+    // El auth server de OpenSky bloquea IPs de Cloudflare,
+    // pero el DATA server responde correctamente desde Cloudflare.
+    // Sin auth: límite ~400 req/día, datos con ~10 s de retardo.
+    try {
+      var osAnonRes = await fetch(osLiveUrl, {
+        headers: { 'User-Agent': 'FalconTracker/1.0 (github.com/kum4no/falcon)' },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (osAnonRes.ok) {
+        var osAnonData = await osAnonRes.json();
+        var acAnon = normalizeOpenSkyStates(osAnonData.states);
+        return new Response(JSON.stringify({ ac: acAnon, source: 'OpenSky' }), {
+          status: 200,
+          headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
+        });
+      }
+      // 404 / 204 → no hay datos pero la fuente responde
+      if (osAnonRes.status === 404 || osAnonRes.status === 204) {
+        return new Response(JSON.stringify({ ac: [], source: 'OpenSky' }), {
+          status: 200,
+          headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
+        });
+      }
+      // 401 / 429 → prueba con token si hay credenciales
+    } catch (eAnon) {
+      // OpenSky data server no accesible, pasa a siguiente fuente
+    }
+
+    // ── Fuente 2: OpenSky autenticado (si auth server accesible) ─────
     var clientId     = typeof OPENSKY_CLIENT_ID     !== 'undefined' ? OPENSKY_CLIENT_ID     : '';
     var clientSecret = typeof OPENSKY_CLIENT_SECRET !== 'undefined' ? OPENSKY_CLIENT_SECRET : '';
 
-    // ── Fuente 1: OpenSky State Vectors (requiere credenciales) ──────
-    // OpenSky está diseñado para acceso server-side y funciona desde Cloudflare.
-    // Normaliza el formato array de OpenSky al esquema ADSBexchange v2.
     if (clientId && clientSecret) {
       try {
         var token = await getToken();
-        var osLiveUrl = 'https://opensky-network.org/api/states/all?'
-          + icaoList.map(function(i) { return 'icao24=' + i; }).join('&');
-
-        var osRes = await fetch(osLiveUrl, {
-          headers: { 'Authorization': 'Bearer ' + token },
+        var osAuthRes = await fetch(osLiveUrl, {
+          headers: {
+            'Authorization': 'Bearer ' + token,
+            'User-Agent': 'FalconTracker/1.0 (github.com/kum4no/falcon)'
+          },
           signal: AbortSignal.timeout(10000)
         });
-
-        if (osRes.ok) {
-          var osData = await osRes.json();
-          var ac = normalizeOpenSkyStates(osData.states || []);
-          return new Response(JSON.stringify({ ac: ac, source: 'OpenSky' }), {
+        if (osAuthRes.ok) {
+          var osAuthData = await osAuthRes.json();
+          var acAuth = normalizeOpenSkyStates(osAuthData.states);
+          return new Response(JSON.stringify({ ac: acAuth, source: 'OpenSky' }), {
             status: 200,
             headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
           });
         }
-        // Si OpenSky falla con 2xx pero datos vacíos, igualmente devuelve ok
-        if (osRes.status === 404 || osRes.status === 204) {
-          return new Response(JSON.stringify({ ac: [], source: 'OpenSky' }), {
-            status: 200,
-            headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
-          });
-        }
-      } catch (eOS) {
-        // OpenSky no disponible, intenta fuentes comunitarias
+      } catch (eAuth) {
+        // token u OpenSky no disponible con auth
       }
     }
 

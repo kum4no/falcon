@@ -322,25 +322,12 @@ async function fetchLive(){
     }
   }
 
-  // ── Intento 2: OpenSky directo desde el navegador ─────────────────
-  // La petición sale con la IP del usuario (no Cloudflare), soporta CORS.
-  // Límite anónimo: ~400 req/día compartidas. Para uso personal es suficiente.
+  // OpenSky bloquea CORS desde navegadores externos (Allow-Origin solo para su propio dominio).
+  // Toda la lógica de acceso a datos está en el Worker.
   if(liveAc===null){
-    try{
-      const qs = icaos.map(i=>'icao24='+i).join('&');
-      const res = await fetch(`https://opensky-network.org/api/states/all?${qs}`,
-                              {signal: AbortSignal.timeout(12000)});
-      if(!res.ok) throw new Error('OpenSky HTTP '+res.status);
-      const data = await res.json();
-      liveAc = normalizeOpenSkyStates(data.states);
-      src    = 'OpenSky';
-    }catch(e){
-      lastErr = lastErr||e.message;
-      console.warn('OpenSky directo también falló:',e.message);
+    if(!workerUrl){
+      lastErr = 'Configura la URL del Worker en ⚙ Config';
     }
-  }
-
-  if(liveAc===null){
     setLed('error','Sin datos');
     toast('⚠️ Error al obtener datos en vivo: '+lastErr);
     renderAcList(); return;
