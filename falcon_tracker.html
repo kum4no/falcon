@@ -290,10 +290,15 @@ async function fetchLive(){
   // encodeURIComponent codifica las comas → %2C, evitando el WAF de Cloudflare
   const url = `${workerUrl}/live?icao24=${encodeURIComponent(icaos)}`;
   try{
-    const res = await fetch(url, {signal: AbortSignal.timeout(20000)});
-    if(!res.ok) throw new Error('HTTP '+res.status);
+    const res = await fetch(url, {signal: AbortSignal.timeout(25000)});
+    if(!res.ok){
+      let errMsg = 'HTTP '+res.status;
+      try{ const j=await res.json(); if(j.error) errMsg=j.error; }catch(e2){}
+      throw new Error(errMsg);
+    }
     const data = await res.json();
-    setLed('on','adsb.fi · '+new Date().toLocaleTimeString('es-ES'));
+    const src = data.source || 'ADS-B';
+    setLed('on', src+' · '+new Date().toLocaleTimeString('es-ES'));
 
     // Mapa ICAO → estado normalizado
     const sm = {};
@@ -340,7 +345,7 @@ async function fetchLive(){
   }catch(e){
     console.error(e);
     setLed('error','Error: '+e.message);
-    toast('⚠️ Error al contactar adsb.fi: '+e.message);
+    toast('⚠️ Error al obtener datos en vivo: '+e.message);
   }
 }
 
