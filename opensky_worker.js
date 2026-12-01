@@ -36,23 +36,42 @@ async function handleRequest(request) {
 
   var url = new URL(request.url);
 
-  // ── /live — datos en vivo vía adsb.fi ────────────────────────────
+  // ── /live — datos en vivo con fallback entre fuentes ADS-B ───────
   if (url.pathname === '/live') {
     var icaos = url.searchParams.get('icao24');
     if (!icaos) return jsonResponse({ error: 'Falta parámetro icao24' }, 400);
-    try {
-      var fiRes = await fetch(
-        'https://opendata.adsb.fi/api/v2/icao/' + icaos,
-        { headers: { 'Accept': 'application/json' } }
-      );
-      var body = await fiRes.text();
-      return new Response(body, {
-        status: fiRes.status,
-        headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
-      });
-    } catch (e) {
-      return jsonResponse({ error: 'adsb.fi no disponible: ' + e.message }, 502);
+
+    // Varias fuentes ADS-B compatibles con ADSBexchange v2 schema.
+    // Se prueban en orden hasta que una responda con 2xx.
+    var sources = [
+      'https://api.airplanes.live/v2/icao/'    + icaos,
+      'https://api.adsb.lol/v2/icao/'          + icaos,
+      'https://opendata.adsb.fi/api/v2/icao/'  + icaos,
+    ];
+
+    var hdrs = {
+      'Accept':     'application/json',
+      'User-Agent': 'FalconTracker/1.0 (github.com/kum4no/falcon)',
+    };
+
+    for (var i = 0; i < sources.length; i++) {
+      try {
+        var src = sources[i];
+        var r = await fetch(src, { headers: hdrs });
+        if (r.ok) {
+          var body = await r.text();
+          return new Response(body, {
+            status: 200,
+            headers: Object.assign({ 'Content-Type': 'application/json' }, corsHeaders())
+          });
+        }
+        // Si no es 2xx, prueba la siguiente fuente
+      } catch (e) {
+        // Red caída, prueba la siguiente
+      }
     }
+
+    return jsonResponse({ error: 'Ninguna fuente ADS-B disponible (airplanes.live / adsb.lol / adsb.fi)' }, 503);
   }
 
   // ── /flights — histórico de OpenSky ──────────────────────────────
