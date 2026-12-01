@@ -287,7 +287,8 @@ async function fetchLive(){
     toast('⚠️ Configura la URL del Cloudflare Worker en la pestaña Config para obtener datos en vivo.');
     renderAcList(); return;
   }
-  const url = `${workerUrl}/live?icao24=${icaos}`;
+  // encodeURIComponent codifica las comas → %2C, evitando el WAF de Cloudflare
+  const url = `${workerUrl}/live?icao24=${encodeURIComponent(icaos)}`;
   try{
     const res = await fetch(url, {signal: AbortSignal.timeout(20000)});
     if(!res.ok) throw new Error('HTTP '+res.status);
