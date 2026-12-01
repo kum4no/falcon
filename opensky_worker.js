@@ -41,9 +41,28 @@ export default {
 
     const url = new URL(request.url);
 
-    // Ruta única: GET /flights?icao24=XXXX&begin=EPOCH&end=EPOCH
+    // ── Ruta en vivo: GET /live?icao24=340187,340188,... ───────────
+    // Proxy a opendata.adsb.fi (que no envía CORS headers desde el browser)
+    if (url.pathname === '/live') {
+      const icaos = url.searchParams.get('icao24');
+      if (!icaos) return json({ error: 'Missing icao24 param' }, 400);
+      try {
+        const fiRes = await fetch(`https://opendata.adsb.fi/api/v2/icao/${icaos}`, {
+          headers: { 'Accept': 'application/json' },
+        });
+        const body = await fiRes.text();
+        return new Response(body, {
+          status: fiRes.status,
+          headers: { ...corsHeaders(), 'Content-Type': 'application/json' },
+        });
+      } catch (e) {
+        return json({ error: 'adsb.fi unreachable: ' + e.message }, 502);
+      }
+    }
+
+    // ── Ruta histórico: GET /flights?icao24=XXXX&begin=EPOCH&end=EPOCH
     if (url.pathname !== '/flights') {
-      return json({ error: 'Only /flights is supported' }, 404);
+      return json({ error: 'Rutas disponibles: /live  /flights' }, 404);
     }
 
     const icao24 = url.searchParams.get('icao24');

@@ -175,15 +175,15 @@
         </div>
 
         <div class="infobox blue">
-          ✈ <strong>Fuente en vivo: opendata.adsb.fi</strong><br>
-          API pública gratuita, sin cuenta, con CORS. Datos ADS-B en tiempo real de receptores globales.
+          ✈ <strong>Datos en vivo y histórico: mismo Cloudflare Worker</strong><br>
+          El Worker proxea tanto <code style="font-size:.65rem">opendata.adsb.fi</code> (en vivo, ruta <code style="font-size:.65rem">/live</code>) como OpenSky (histórico, ruta <code style="font-size:.65rem">/flights</code>). Solo necesitas desplegar un Worker.
         </div>
 
         <div class="infobox yellow">
           ⚠️ <strong>Códigos ICAO24</strong>: Verifica en <a href="https://globe.adsbexchange.com/" target="_blank">ADS-B Exchange</a> buscando por matrícula (45-01…) o indicativo "MRTA".
         </div>
 
-        <div class="sourcebox">En vivo: <strong style="color:var(--text)">opendata.adsb.fi</strong> · Histórico: <strong style="color:var(--text)">OpenSky Network</strong> (vía Cloudflare Worker)</div>
+        <div class="sourcebox">En vivo: <strong style="color:var(--text)">opendata.adsb.fi</strong> · Histórico: <strong style="color:var(--text)">OpenSky Network</strong> · Mapa: <strong style="color:var(--text)">Esri Dark Gray</strong> (vía Cloudflare Worker)</div>
       </div>
     </div>
   </div>
@@ -240,8 +240,9 @@ function setLed(cls,txt){ document.getElementById('api-led').className='led '+cl
 // MAP
 // ═══════════════════════════
 const map = L.map('map',{center:[40.4,-3.7],zoom:5});
-L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_matter/{z}/{x}/{y}{r}.png',{
-  attribution:'© OpenStreetMap © CARTO',subdomains:'abcd',maxZoom:19,crossOrigin:true
+// Esri World Dark Gray — gratuito, sin auth, sin CORS, maxZoom 16
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',{
+  attribution:'Esri, HERE, Garmin &amp; OpenStreetMap contributors',maxZoom:16
 }).addTo(map);
 
 function planeIcon(hdg,airborne){
@@ -278,8 +279,15 @@ function openPopup(ac,s){
 async function fetchLive(){
   setLed('busy','Actualizando…');
   const icaos = aircraft.map(a=>a.icao.toLowerCase()).join(',');
-  // opendata.adsb.fi — API pública compatible con ADSBexchange v2, soporta CORS
-  const url = `https://opendata.adsb.fi/api/v2/icao/${icaos}`;
+  const workerUrl = load(SK_WU,'').trim().replace(/\/$/,'');
+  // opendata.adsb.fi no envía CORS headers → necesita el Worker como proxy.
+  // Si no hay worker configurado, mostramos error claro.
+  if(!workerUrl){
+    setLed('error','Configura el Worker en ⚙ Config');
+    toast('⚠️ Configura la URL del Cloudflare Worker en la pestaña Config para obtener datos en vivo.');
+    renderAcList(); return;
+  }
+  const url = `${workerUrl}/live?icao24=${icaos}`;
   try{
     const res = await fetch(url, {signal: AbortSignal.timeout(20000)});
     if(!res.ok) throw new Error('HTTP '+res.status);
