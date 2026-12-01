@@ -93,6 +93,28 @@ jobs:
             echo "Sin credenciales — acceso anónimo"
           fi
 
+          # ─── Test diagnóstico: 1 petición de 1 día para ver qué devuelve OpenSky ───
+          echo ""
+          echo "══ DIAGNÓSTICO: /flights/aircraft (últimas 24h, icao24=340187) ══"
+          DIAG_END=$NOW
+          DIAG_START=$((NOW - 86400))
+          DIAG_CODE=$(curl -s --max-time 20 -w "%{http_code}" -L \
+            -H "Authorization: Bearer $TOKEN" \
+            "https://opensky-network.org/api/flights/aircraft?icao24=340187&begin=${DIAG_START}&end=${DIAG_END}" \
+            -o /tmp/diag.json 2>/dev/null || echo "000")
+          DIAG_BYTES=$(wc -c < /tmp/diag.json 2>/dev/null || echo 0)
+          echo "  HTTP: $DIAG_CODE  |  bytes: $DIAG_BYTES"
+          echo "  Body (primeros 300 chars): $(cat /tmp/diag.json | head -c 300)"
+          echo ""
+          echo "══ DIAGNÓSTICO: /flights/aircraft (últimas 24h, sin auth) ══"
+          DIAG_CODE2=$(curl -s --max-time 20 -w "%{http_code}" -L \
+            "https://opensky-network.org/api/flights/aircraft?icao24=340187&begin=${DIAG_START}&end=${DIAG_END}" \
+            -o /tmp/diag2.json 2>/dev/null || echo "000")
+          DIAG_BYTES2=$(wc -c < /tmp/diag2.json 2>/dev/null || echo 0)
+          echo "  HTTP: $DIAG_CODE2  |  bytes: $DIAG_BYTES2"
+          echo "  Body: $(cat /tmp/diag2.json | head -c 300)"
+          echo ""
+
           # ─── Descargar historial para cada aeronave ───
           NEEDS_AUTH=false
 
