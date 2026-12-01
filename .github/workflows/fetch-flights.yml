@@ -103,6 +103,9 @@ jobs:
 
             END=$NOW
             SKIP_ICAO=false
+            CONSEC_404=0   # 404 consecutivos — si ≥10 asumimos sin cobertura
+            CHUNK_RETRY=0  # reintentos del chunk actual (para 429)
+
             while [ $END -gt $BEGIN ] && [ "$SKIP_ICAO" = "false" ]; do
               START=$((END - CHUNK))
               [ $START -lt $BEGIN ] && START=$BEGIN
@@ -120,41 +123,58 @@ jobs:
               fi
 
               BODY_SIZE=$(wc -c < /tmp/chunk.json 2>/dev/null || echo 0)
-              BODY_PREVIEW=$(head -c 120 /tmp/chunk.json 2>/dev/null || echo "(vacío)")
-              echo "  HTTP $HTTP_CODE | bytes: $BODY_SIZE | inicio: $(date -u -d @$START +%Y-%m-%d 2>/dev/null || echo $START)"
-              echo "  body: $BODY_PREVIEW"
+              BODY_PREVIEW=$(head -c 80 /tmp/chunk.json 2>/dev/null || echo "(vacío)")
+              echo "  HTTP $HTTP_CODE | $(date -u -d @$START +%Y-%m-%d 2>/dev/null || echo $START)"
 
               if [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; then
-                echo "  ✗ OpenSky requiere autenticación para /flights/aircraft"
-                echo "    → Añade OPENSKY_CLIENT_ID y OPENSKY_CLIENT_SECRET en"
-                echo "      GitHub → Settings → Secrets and variables → Actions"
+                echo "  ✗ OpenSky requiere autenticación"
                 NEEDS_AUTH=true
                 SKIP_ICAO=true
                 continue
               elif [ "$HTTP_CODE" = "200" ]; then
+                CONSEC_404=0
+                CHUNK_RETRY=0
                 if [ "$BODY_SIZE" -gt 2 ]; then
                   ICAO=$ICAO python3 /tmp/merge_flights.py
                 else
-                  echo "  — Respuesta 200 vacía (sin vuelos en este período)"
+                  echo "  — 200 vacío"
                 fi
               elif [ "$HTTP_CODE" = "204" ] || [ "$HTTP_CODE" = "404" ]; then
-                echo "  — Sin vuelos en este período ($HTTP_CODE)"
+                CHUNK_RETRY=0
+                CONSEC_404=$((CONSEC_404 + 1))
+                # Sin ruido en el log — solo mostrar cada 10
+                if [ $((CONSEC_404 % 10)) = "0" ]; then
+                  echo "  — ${CONSEC_404} días consecutivos sin datos"
+                fi
+                if [ $CONSEC_404 -ge 10 ]; then
+                  echo "  ✗ 10 días consecutivos sin datos — sin cobertura ADS-B para $ICAO"
+                  SKIP_ICAO=true
+                  continue
+                fi
               elif [ "$HTTP_CODE" = "400" ]; then
-                echo "  ✗ Bad Request 400 — preview: $BODY_PREVIEW"
+                echo "  ✗ 400: $BODY_PREVIEW"
                 SKIP_ICAO=true
                 continue
               elif [ "$HTTP_CODE" = "429" ]; then
-                echo "  ⚠ Rate-limit (429) — esperando 30s..."
-                sleep 30
-                continue   # reintentar mismo chunk
+                CHUNK_RETRY=$((CHUNK_RETRY + 1))
+                if [ $CHUNK_RETRY -ge 3 ]; then
+                  echo "  ✗ Rate-limit persistente (429×${CHUNK_RETRY}) — saltando ICAO"
+                  SKIP_ICAO=true
+                  continue
+                fi
+                WAIT=$((CHUNK_RETRY * 60))  # 60s, 120s
+                echo "  ⚠ Rate-limit 429, intento $CHUNK_RETRY/3 — esperando ${WAIT}s..."
+                sleep $WAIT
+                continue   # reintentar mismo chunk (sin avanzar END)
               elif [ "$HTTP_CODE" = "000" ]; then
-                echo "  ✗ Timeout o sin conexión — saltando chunk"
+                echo "  ✗ Timeout — saltando chunk"
               else
-                echo "  ✗ HTTP $HTTP_CODE inesperado — saltando chunk"
+                echo "  ✗ HTTP $HTTP_CODE — saltando chunk"
               fi
 
               END=$((END - CHUNK))
-              sleep 2
+              CHUNK_RETRY=0
+              sleep 3
             done
 
             cp /tmp/flights_${ICAO}.json flights_${ICAO}.json
