@@ -3,6 +3,7 @@ name: Fetch Live ADS-B Data
 # Ejecuta cada 5 minutos y guarda los datos en la rama "data".
 # El tracker lee de raw.githubusercontent.com/kum4no/falcon/data/live_data.json
 # que tiene CORS Access-Control-Allow-Origin: * y se sirve sin reconstruir Pages.
+# También preserva los flights_*.json generados por el workflow fetch-flights.yml
 
 on:
   schedule:
@@ -37,22 +38,49 @@ jobs:
           echo "Fetch status: $(cat "$GITHUB_OUTPUT" | grep status)"
           echo "Data preview: $(cat live_data.json | head -c 300)"
 
+      - name: Preserve existing flight history files from data branch
+        run: |
+          # Descargar los flights_*.json existentes para incluirlos en el orphan push.
+          # Así el workflow de live no borra el historial generado por fetch-flights.yml.
+          ICAOS="340187 340188 340189 34018a 34018b"
+          for ICAO in $ICAOS; do
+            curl -sf --max-time 10 \
+              "https://raw.githubusercontent.com/kum4no/falcon/data/flights_${ICAO}.json" \
+              -o "flights_${ICAO}.json" \
+            && echo "✓ flights_${ICAO}.json preservado" \
+            || echo "— flights_${ICAO}.json no disponible aún (normal en primer arranque)"
+          done
+
       - name: Push to data branch (un solo commit, force)
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Crear rama huérfana con solo live_data.json → force-push a "data"
-          # La rama "data" siempre tendrá exactamente 1 commit (el más reciente).
+          # Copiar todos los archivos a /tmp antes del orphan checkout
           cp live_data.json /tmp/live_data.json
+          ICAOS="340187 340188 340189 34018a 34018b"
+          for ICAO in $ICAOS; do
+            [ -f "flights_${ICAO}.json" ] && cp "flights_${ICAO}.json" "/tmp/flights_${ICAO}.json" || true
+          done
 
+          # Crear rama huérfana → force-push a "data" (siempre exactamente 1 commit)
           git checkout --orphan data-tmp
           git rm -rf --cached . > /dev/null 2>&1 || true
 
+          # Restaurar live_data.json
           cp /tmp/live_data.json live_data.json
           git add live_data.json
 
-          git commit -m "adsb: $(date -u +%Y-%m-%dT%H:%M:%SZ) [$(cat "$GITHUB_OUTPUT" | grep status | cut -d= -f2)]"
+          # Restaurar flights_*.json si existen
+          for ICAO in $ICAOS; do
+            if [ -f "/tmp/flights_${ICAO}.json" ]; then
+              cp "/tmp/flights_${ICAO}.json" "flights_${ICAO}.json"
+              git add "flights_${ICAO}.json"
+            fi
+          done
+
+          FETCH_STATUS=$(cat "$GITHUB_OUTPUT" | grep status | cut -d= -f2 || echo "unknown")
+          git commit -m "adsb: $(date -u +%Y-%m-%dT%H:%M:%SZ) [${FETCH_STATUS}]"
           git push origin HEAD:refs/heads/data --force
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

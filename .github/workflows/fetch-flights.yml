@@ -1,0 +1,164 @@
+name: Fetch Flight History
+
+# Descarga el historial de vuelos de los Falcon desde OpenSky Network.
+# Se ejecuta una vez al día y guarda flights_{icao24}.json en la rama "data".
+# El tracker lee esos archivos desde raw.githubusercontent.com (CORS: *).
+#
+# Para autenticación (recomendado — más datos, menos restricciones):
+#   Añade en GitHub → Settings → Secrets and variables → Actions:
+#     OPENSKY_CLIENT_ID     → tu client_id de https://opensky-network.org/my-opensky
+#     OPENSKY_CLIENT_SECRET → tu client_secret
+#
+# Sin credenciales se intenta acceso anónimo (OpenSky puede limitar o requerir auth).
+
+on:
+  schedule:
+    - cron: '17 3 * * *'    # Cada día a las 03:17 UTC
+  workflow_dispatch:          # También se puede lanzar manualmente
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Write merge helper script
+        run: |
+          cat > /tmp/merge_flights.py << 'PYEOF'
+          import json, sys, os
+
+          icao    = os.environ['ICAO']
+          acc_f   = f'/tmp/flights_{icao}.json'
+          chunk_f = '/tmp/chunk.json'
+
+          try:
+              with open(chunk_f) as f:
+                  chunk = json.load(f)
+              if not isinstance(chunk, list):
+                  chunk = []
+          except Exception as e:
+              print(f'  chunk inválido ({icao}): {e}', file=sys.stderr)
+              chunk = []
+
+          with open(acc_f) as f:
+              existing = json.load(f)
+
+          combined = existing + chunk
+          seen = set()
+          unique = []
+          for fl in combined:
+              k = (fl.get('icao24', ''), fl.get('firstSeen', 0))
+              if k not in seen:
+                  seen.add(k)
+                  unique.append(fl)
+
+          with open(acc_f, 'w') as f:
+              json.dump(unique, f, separators=(',', ':'))
+
+          print(f'  +{len(chunk)} → {len(unique)} total')
+          PYEOF
+
+      - name: Fetch flight history from OpenSky
+        env:
+          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
+          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+        run: |
+          set -e
+          ICAOS="340187 340188 340189 34018a 34018b"
+          NOW=$(date +%s)
+          BEGIN=$((NOW - 90*86400))
+          CHUNK=$((7*86400))
+
+          # ─── Obtener token OAuth2 si hay credenciales ───
+          TOKEN=""
+          if [ -n "$OPENSKY_CLIENT_ID" ] && [ -n "$OPENSKY_CLIENT_SECRET" ]; then
+            echo "Obteniendo token OAuth2..."
+            TOKEN_RESP=$(curl -s --max-time 15 -X POST \
+              "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token" \
+              -d "grant_type=client_credentials" \
+              -d "client_id=${OPENSKY_CLIENT_ID}" \
+              -d "client_secret=${OPENSKY_CLIENT_SECRET}" \
+              2>/dev/null || echo "")
+            TOKEN=$(echo "$TOKEN_RESP" | python3 -c \
+              "import sys,json; d=json.load(sys.stdin); print(d.get('access_token',''))" \
+              2>/dev/null || echo "")
+            [ -n "$TOKEN" ] && echo "✓ Token OAuth2 obtenido" \
+                            || echo "⚠ Fallo al obtener token — se intentará acceso anónimo"
+          else
+            echo "Sin credenciales — acceso anónimo"
+          fi
+
+          # ─── Descargar historial para cada aeronave ───
+          for ICAO in $ICAOS; do
+            echo ""
+            echo "── $ICAO ──────────────────────────────"
+            echo "[]" > /tmp/flights_${ICAO}.json
+
+            END=$NOW
+            while [ $END -gt $BEGIN ]; do
+              START=$((END - CHUNK))
+              [ $START -lt $BEGIN ] && START=$BEGIN
+
+              URL="https://opensky-network.org/api/flights/aircraft?icao24=${ICAO}&begin=${START}&end=${END}"
+
+              if [ -n "$TOKEN" ]; then
+                curl -s --max-time 20 \
+                  -H "Authorization: Bearer $TOKEN" \
+                  "$URL" > /tmp/chunk.json 2>/dev/null \
+                || echo "null" > /tmp/chunk.json
+              else
+                curl -s --max-time 20 "$URL" > /tmp/chunk.json 2>/dev/null \
+                || echo "null" > /tmp/chunk.json
+              fi
+
+              ICAO=$ICAO python3 /tmp/merge_flights.py
+
+              END=$((END - CHUNK))
+              sleep 2
+            done
+
+            cp /tmp/flights_${ICAO}.json flights_${ICAO}.json
+            COUNT=$(python3 -c "import json; print(len(json.load(open('flights_${ICAO}.json'))))")
+            echo "✓ flights_${ICAO}.json → $COUNT vuelos (90 días)"
+          done
+
+      - name: Preserve current live data from data branch
+        run: |
+          curl -sf --max-time 10 \
+            "https://raw.githubusercontent.com/kum4no/falcon/data/live_data.json" \
+            -o live_data.json \
+          && echo "✓ live_data.json preservado" \
+          || (echo '{"time":0,"states":null}' > live_data.json \
+              && echo "— live_data.json no disponible, placeholder")
+
+      - name: Push to data branch (un solo commit, force)
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          ICAOS="340187 340188 340189 34018a 34018b"
+
+          # Guardar todo en /tmp antes del orphan checkout
+          cp live_data.json /tmp/_live_data.json
+          for ICAO in $ICAOS; do
+            cp "flights_${ICAO}.json" "/tmp/_flights_${ICAO}.json"
+          done
+
+          git checkout --orphan data-flights-tmp
+          git rm -rf --cached . > /dev/null 2>&1 || true
+
+          cp /tmp/_live_data.json live_data.json
+          for ICAO in $ICAOS; do
+            cp "/tmp/_flights_${ICAO}.json" "flights_${ICAO}.json"
+          done
+
+          git add live_data.json flights_*.json
+          git commit -m "flights: $(date -u +%Y-%m-%dT%H:%M:%SZ) [90d]"
+          git push origin HEAD:refs/heads/data --force
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

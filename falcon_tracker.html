@@ -139,13 +139,14 @@
       <div class="set-body">
 
         <div>
-          <div class="set-label">📥 Importar histórico — OpenSky Worker</div>
+          <div class="set-label">📥 Importar histórico de vuelos</div>
           <div class="import-box">
             <div style="font-size:.7rem;color:var(--muted);line-height:1.6">
-              Despliega <code style="background:var(--surface3);padding:1px 5px;border-radius:3px;color:var(--text)">opensky_worker.js</code> en Cloudflare Workers (gratis), pon aquí la URL y pulsa importar.
+              Lee los vuelos del historial desde GitHub Actions (<i>Fetch Flight History</i>, rama <code style="background:var(--surface3);padding:1px 5px;border-radius:3px;color:var(--text)">data</code>). Lanza el workflow manualmente la primera vez desde GitHub → Actions.
+              <br>Worker URL opcional (fallback si GitHub no tiene datos aún):
             </div>
             <div class="irow">
-              <input id="worker-url" placeholder="https://tu-worker.workers.dev" type="url">
+              <input id="worker-url" placeholder="https://tu-worker.workers.dev (opcional)" type="url">
             </div>
             <div class="irow">
               <input id="osk-days" type="number" value="30" min="1" max="90" style="max-width:80px" placeholder="Días">
@@ -452,56 +453,87 @@ function updateTrail(key){
 }
 
 // ═══════════════════════════
-// HISTORICAL IMPORT — vía Cloudflare Worker
+// HISTORICAL IMPORT — vía GitHub Actions data branch (fallback: Cloudflare Worker)
 // ═══════════════════════════
 async function importHistory(){
   const workerUrl = document.getElementById('worker-url').value.trim().replace(/\/$/,'');
   const days = Math.min(Math.max(parseInt(document.getElementById('osk-days').value)||30,1),90);
-  if(!workerUrl){ setImportSt('⚠️ Introduce la URL de tu Cloudflare Worker'); return; }
-  if(!workerUrl.startsWith('http')){ setImportSt('⚠️ URL inválida'); return; }
 
-  save(SK_WU, workerUrl);
+  if(workerUrl) save(SK_WU, workerUrl);
   const btn=document.getElementById('import-btn');
   btn.disabled=true; btn.textContent='Importando…';
 
   const now=Math.floor(Date.now()/1000);
-  const CHUNK=7*86400;
-  const chunks=[];
-  for(let end=now; end>now-days*86400; end-=CHUNK)
-    chunks.push({end, begin:Math.max(end-CHUNK, now-days*86400)});
+  const begin=now-days*86400;
 
   const existKeys=new Set(history.filter(h=>h.source==='opensky').map(h=>h._key));
   let total=0, dupes=0, errors=0;
 
   for(let ai=0; ai<aircraft.length; ai++){
     const ac=aircraft[ai];
-    setImportSt(`[${ai+1}/${aircraft.length}] ${ac.name} — ${chunks.length} semana(s)…`);
-    for(const chunk of chunks){
-      try{
-        const url=`${workerUrl}/flights?icao24=${ac.icao.toLowerCase()}&begin=${chunk.begin}&end=${chunk.end}`;
-        const res=await fetch(url,{signal:AbortSignal.timeout(30000)});
-        if(res.status===404||res.status===204) continue;
-        if(!res.ok){ errors++; continue; }
-        const flights=await res.json();
-        if(!Array.isArray(flights)) continue;
-        for(const f of flights){
-          const key=`osk_${ac.icao}_${f.firstSeen}`;
-          if(existKeys.has(key)){ dupes++; continue; }
-          existKeys.add(key);
-          history.push({
-            _key:key,
-            ts:new Date(f.firstSeen*1000).toISOString(),
-            icao:ac.icao, name:ac.name, reg:ac.reg,
-            callsign:f.callsign?.trim()||'—',
-            airborne:true, alt:null, spd:null, hdg:null, lat:null, lon:null, squawk:null,
-            dep:f.estDepartureAirport||null,
-            arr:f.estArrivalAirport||null,
-            dur:f.lastSeen&&f.firstSeen?f.lastSeen-f.firstSeen:null,
-            firstSeen:f.firstSeen, lastSeen:f.lastSeen, source:'opensky'
-          });
-          total++;
+    const icao=ac.icao.toLowerCase();
+    setImportSt(`[${ai+1}/${aircraft.length}] ${ac.name}…`);
+
+    let flights=null;
+
+    // ── Fuente 1: GitHub Actions data branch (flights_{icao}.json) ──
+    try{
+      const url=`https://raw.githubusercontent.com/kum4no/falcon/data/flights_${icao}.json?cb=${Date.now()}`;
+      const res=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(res.ok){
+        const data=await res.json();
+        if(Array.isArray(data)){
+          // Filtrar por el rango solicitado
+          flights=data.filter(f=>f.firstSeen>=begin);
+          console.log(`GitHub flights_${icao}.json: ${data.length} total → ${flights.length} en ${days} días`);
         }
-      }catch(e){ errors++; console.warn(e); }
+      } else if(res.status===404){
+        console.warn(`flights_${icao}.json aún no existe en GitHub — ejecuta el workflow manualmente`);
+      }
+    }catch(e){
+      console.warn(`GitHub flights_${icao}.json falló:`,e.message);
+    }
+
+    // ── Fuente 2: Cloudflare Worker /flights (si está configurado y GitHub falló) ──
+    if(flights===null && workerUrl){
+      const CHUNK=7*86400;
+      const chunks=[];
+      for(let end=now; end>begin; end-=CHUNK)
+        chunks.push({end, begin:Math.max(end-CHUNK,begin)});
+
+      let workerFlights=[], workerFailed=false;
+      for(const chunk of chunks){
+        try{
+          const url=`${workerUrl}/flights?icao24=${icao}&begin=${chunk.begin}&end=${chunk.end}`;
+          const res=await fetch(url,{signal:AbortSignal.timeout(15000)});
+          if(res.status===502||res.status===503){ workerFailed=true; break; }
+          if(res.status===404||res.status===204) continue;
+          if(!res.ok){ errors++; continue; }
+          const data=await res.json();
+          if(Array.isArray(data)) workerFlights.push(...data);
+        }catch(e){ workerFailed=true; console.warn('Worker /flights falló:',e.message); break; }
+      }
+      if(!workerFailed) flights=workerFlights;
+    }
+
+    if(flights===null){ errors++; continue; }
+
+    for(const f of flights){
+      const key=`osk_${ac.icao}_${f.firstSeen}`;
+      if(existKeys.has(key)){ dupes++; continue; }
+      existKeys.add(key);
+      history.push({
+        _key:key,
+        ts:new Date(f.firstSeen*1000).toISOString(),
+        icao:ac.icao, name:ac.name, reg:ac.reg,
+        callsign:f.callsign?.trim()||'—',
+        airborne:true, alt:null, spd:null, hdg:null, lat:null, lon:null, squawk:null,
+        dep:f.estDepartureAirport||null,
+        arr:f.estArrivalAirport||null,
+        dur:f.lastSeen&&f.firstSeen?f.lastSeen-f.firstSeen:null,
+        firstSeen:f.firstSeen, lastSeen:f.lastSeen, source:'opensky'
+      });
+      total++;
     }
   }
 
@@ -509,7 +541,9 @@ async function importHistory(){
   history=history.slice(0,MAX_HIST);
   save(SK_HIST,history); renderHistory();
   btn.disabled=false; btn.textContent='📥 Importar últimos N días';
-  const msg=`✅ ${total} vuelos nuevos${dupes?' ('+dupes+' ya existían)':''}${errors?' · '+errors+' errores':''}`;
+  const msg=errors===aircraft.length
+    ? `⚠️ Sin datos: ejecuta el workflow "Fetch Flight History" en GitHub Actions`
+    : `✅ ${total} vuelos nuevos${dupes?' ('+dupes+' ya existían)':''}${errors?' · '+errors+' sin datos':''}`;
   setImportSt(msg); toast(msg);
 }
 
@@ -522,7 +556,7 @@ function renderHistory(){
   const list=document.getElementById('hist-list');
   document.getElementById('hist-cnt').textContent=history.length+' registros';
   if(!history.length){
-    list.innerHTML='<div class="empty"><div class="ico">🗂</div>El histórico se llena con vuelos en vivo. Para importar datos pasados, configura el Worker en la pestaña Config.</div>';
+    list.innerHTML='<div class="empty"><div class="ico">🗂</div>El histórico se llena con vuelos en vivo. Para importar datos pasados, usa el botón <b>📥 Importar</b> en la pestaña Config (requiere que el workflow <i>Fetch Flight History</i> haya corrido al menos una vez).</div>';
     return;
   }
   list.innerHTML=history.slice(0,300).map(e=>{
